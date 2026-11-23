@@ -1,0 +1,407 @@
+{
+  "schema_version": "1.0.0",
+  "control_id": "MAV-PORTFOLIO-001",
+  "workflow_id": "MAV-WORKFLOW-001",
+  "effective_date": "2026-11-22",
+  "status_note": "Catalog slots are not evidence of production deployments or verified original names.",
+  "source_note": "Original historical 35-platform PDF remains unrecovered; source_status states derive from the master registry.",
+  "counts": {
+    "platform_families": 10,
+    "automation_projects": 23,
+    "full_stack_projects": 10,
+    "intelligence_projects": 10,
+    "total_catalog_slots": 53,
+    "crm_builds": 38,
+    "sales_campaigns": 38,
+    "social_asset_slots": 228
+  },
+  "disciplines": [
+    "GEOINT",
+    "SIGINT",
+    "MASINT",
+    "applied electromagnetics",
+    "radar and RF sensing",
+    "statistical signal processing"
+  ],
+  "workstreams": [
+    "W01 initial platform families",
+    "W02 automation portfolio",
+    "W03 first full-stack batch",
+    "W04 Base44 CRM builds",
+    "W05 initial sales campaigns",
+    "W06 first intelligence and EM/DSP research batch",
+    "W07 second full-stack batch",
+    "W08 second intelligence and EM/DSP research batch",
+    "W09 Facebook/LinkedIn",
+    "W10 Instagram/X/TikTok/Threads"
+  ],
+  "catalog": [
+    {
+      "id": "M01",
+      "name": "Mavenu RevenueOS",
+      "family": "platform_family",
+      "source_status": "Reconstructed title; confirm"
+    },
+    {
+      "id": "M02",
+      "name": "Mavenu Ag Intelligence",
+      "family": "platform_family",
+      "source_status": "Reconstructed title; confirm"
+    },
+    {
+      "id": "M03",
+      "name": "Mavenu Election Technologies",
+      "family": "platform_family",
+      "source_status": "Reconstructed title; confirm"
+    },
+    {
+      "id": "M04",
+      "name": "Mavenu EnergyOps",
+      "family": "platform_family",
+      "source_status": "Reconstructed title; confirm"
+    },
+    {
+      "id": "M05",
+      "name": "Mavenu MineOps",
+      "family": "platform_family",
+      "source_status": "Reconstructed title; confirm"
+    },
+    {
+      "id": "M06",
+      "name": "Mavenu PropertyOS",
+      "family": "platform_family",
+      "source_status": "Reconstructed title; confirm"
+    },
+    {
+      "id": "M07",
+      "name": "Mavenu CareOps",
+      "family": "platform_family",
+      "source_status": "Reconstructed title; confirm"
+    },
+    {
+      "id": "M08",
+      "name": "Mavenu TradeFlow",
+      "family": "platform_family",
+      "source_status": "Reconstructed title; confirm"
+    },
+    {
+      "id": "M09",
+      "name": "Mavenu Fleet Intelligence",
+      "family": "platform_family",
+      "source_status": "Reconstructed title; confirm"
+    },
+    {
+      "id": "M10",
+      "name": "Mavenu PublicOps",
+      "family": "platform_family",
+      "source_status": "Reconstructed title; confirm"
+    },
+    {
+      "id": "AP-P01",
+      "name": "AI Revenue Operations Engine",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-P02",
+      "name": "Enterprise Request & Approval Automation",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-P03",
+      "name": "AI Document Intelligence & Exception Management",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-P04",
+      "name": "SQL Operations Intelligence",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-P05",
+      "name": "Automation Reliability & Governance Center",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-N01",
+      "name": "Network Forensics: Packet Capture to Evidentiary Report",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-N02",
+      "name": "Cyber Risk Assessment & Management",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-N03",
+      "name": "Investigating Cyberpredators & Online Abuse: Victim-Centered, Lawful",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-Q01",
+      "name": "AI Missed-Call Recovery Engine",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-Q02",
+      "name": "Estimate Follow-Up Automation",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-Q03",
+      "name": "Customer Reactivation Engine",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-Q04",
+      "name": "Conversational Booking Agent",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-Q05",
+      "name": "Invoice Reconciliation & Exception Reporter",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-Q06",
+      "name": "Data Quality & Entity Resolution Service",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-Q07",
+      "name": "Multi-Location KPI Rollup Pipeline",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-Q08",
+      "name": "Review & Reputation Monitor",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-Q09",
+      "name": "Technician Dispatch Optimizer",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-Q10",
+      "name": "Webhook Integration Hub",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-S01",
+      "name": "Network Security: Defensive Lab & Monitoring",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-S02",
+      "name": "OS Architecture & Vulnerabilities: Privilege Boundaries & Hardening",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-S03",
+      "name": "Digital Forensic Applications: Acquisition to Report",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-S04",
+      "name": "Forensic Evidence Management: Chain of Custody System",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "AP-S05",
+      "name": "Applied Cryptography: Hashes, Encryption, Signatures",
+      "family": "automation_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "FS-A01",
+      "name": "Multi-Tenant SaaS Foundation",
+      "family": "full_stack_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "FS-A02",
+      "name": "Workflow & API Orchestration Platform",
+      "family": "full_stack_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "FS-A03",
+      "name": "Enterprise Auth, Audit & Administration",
+      "family": "full_stack_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "FS-A04",
+      "name": "Subscription Billing & Customer Onboarding",
+      "family": "full_stack_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "FS-A05",
+      "name": "Observability, CI/CD & Reliability Console",
+      "family": "full_stack_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "INT-A01",
+      "name": "Multisensor Surface-Water Change Detection",
+      "family": "intelligence_project",
+      "source_status": "GitHub README inspected"
+    },
+    {
+      "id": "INT-A02",
+      "name": "SAR Maritime Object Detection & Tracking",
+      "family": "intelligence_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "INT-A03",
+      "name": "Geospatial Terrain & RF Propagation Intelligence",
+      "family": "intelligence_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "INT-A04",
+      "name": "Multisource Geospatial Intelligence Fusion",
+      "family": "intelligence_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "INT-A05",
+      "name": "Infrastructure Change & Anomaly Intelligence",
+      "family": "intelligence_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "FS-B01",
+      "name": "Streaming Data Integration & Event Platform",
+      "family": "full_stack_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "FS-B02",
+      "name": "Model Evaluation & AI Assurance Workbench",
+      "family": "full_stack_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "FS-B03",
+      "name": "Analytics Dashboard & Semantic Metrics Layer",
+      "family": "full_stack_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "FS-B04",
+      "name": "Visual Workflow Builder & Policy Engine",
+      "family": "full_stack_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "FS-B05",
+      "name": "Developer Portal, SDK & Extension Marketplace",
+      "family": "full_stack_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "INT-B01",
+      "name": "SIGINT Spectrum Occupancy & Interference Analytics",
+      "family": "intelligence_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "INT-B02",
+      "name": "Passive RF Emitter Geolocation & Tracking",
+      "family": "intelligence_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "INT-B03",
+      "name": "Radar / RF Sensor Health & Electronic Protection Analytics",
+      "family": "intelligence_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "INT-B04",
+      "name": "MASINT Multispectral & Thermal Anomaly Detection",
+      "family": "intelligence_project",
+      "source_status": "New proposed label; confirm"
+    },
+    {
+      "id": "INT-B05",
+      "name": "Cross-Cued EO, SAR & RF Sensor Fusion",
+      "family": "intelligence_project",
+      "source_status": "New proposed label; confirm"
+    }
+  ],
+  "initial_cohort_product_ids": [
+    "M01",
+    "M02",
+    "M03",
+    "M04",
+    "M05",
+    "M06",
+    "M07",
+    "M08",
+    "M09",
+    "M10",
+    "AP-P01",
+    "AP-P02",
+    "AP-P03",
+    "AP-P04",
+    "AP-P05",
+    "AP-N01",
+    "AP-N02",
+    "AP-N03",
+    "AP-Q01",
+    "AP-Q02",
+    "AP-Q03",
+    "AP-Q04",
+    "AP-Q05",
+    "AP-Q06",
+    "AP-Q07",
+    "AP-Q08",
+    "AP-Q09",
+    "AP-Q10",
+    "AP-S01",
+    "AP-S02",
+    "AP-S03",
+    "AP-S04",
+    "AP-S05",
+    "FS-A01",
+    "FS-A02",
+    "FS-A03",
+    "FS-A04",
+    "FS-A05"
+  ],
+  "social_channels": [
+    "Facebook",
+    "LinkedIn",
+    "Instagram",
+    "X",
+    "TikTok",
+    "Threads"
+  ],
+  "public_release_policy": "Documentation and validation only. No production deployment, external outreach, or social publication is automated by the registry CI."
+}
