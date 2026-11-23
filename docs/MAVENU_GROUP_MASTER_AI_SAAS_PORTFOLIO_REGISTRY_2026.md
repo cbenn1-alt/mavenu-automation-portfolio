@@ -64,7 +64,7 @@ The earlier Mavenu 120-increment engineering standard is a **development lifecyc
 | FS-A04 | Subscription Billing & Customer Onboarding | New proposed label; confirm |
 | FS-A05 | Observability, CI/CD & Reliability Console | New proposed label; confirm |
 
-## D — FIRST GEOINT / SIGINT / MASINT FIVE (ONLY INT-A01 REPOSITORY-VERIFIED)
+## D — FIRST GEOINT / SIGINT / MASINT / ELECTROMAGNETICS / SIGNAL PROCESSING FIVE (ONLY INT-A01 REPOSITORY-VERIFIED)
 
 | ID | Title | Evidence status |
 |---|---|---|
@@ -84,7 +84,7 @@ The earlier Mavenu 120-increment engineering standard is a **development lifecyc
 | FS-B04 | Visual Workflow Builder & Policy Engine | New proposed label; confirm |
 | FS-B05 | Developer Portal, SDK & Extension Marketplace | New proposed label; confirm |
 
-## F — SECOND GEOINT / SIGINT / MASINT FIVE (PROPOSED NAMES; ORIGINALS NOT RECOVERED)
+## F — SECOND GEOINT / SIGINT / MASINT / ELECTROMAGNETICS / SIGNAL PROCESSING FIVE (PROPOSED NAMES; ORIGINALS NOT RECOVERED)
 
 | ID | Title | Evidence status |
 |---|---|---|
@@ -93,6 +93,12 @@ The earlier Mavenu 120-increment engineering standard is a **development lifecyc
 | INT-B03 | Radar / RF Sensor Health & Electronic Protection Analytics | New proposed label; confirm |
 | INT-B04 | MASINT Multispectral & Thermal Anomaly Detection | New proposed label; confirm |
 | INT-B05 | Cross-Cued EO, SAR & RF Sensor Fusion | New proposed label; confirm |
+
+## Electromagnetics and signal-processing technical coverage
+
+As of **22 November 2026**, both five-project intelligence batches (INT-A01–A05 and INT-B01–B05) explicitly include **applied electromagnetics, radar/RF sensing and statistical signal processing**. These are *disciplines and acceptance criteria within ten existing projects*, **not additional standalone catalog slots**. Relevant evidence includes SI units, valid RF and SAR measurement models, calibration, sampling and noise assumptions, baseline detection/estimation metrics, error analysis, reproducibility, human domain review, and data-use authorization. Exact originally proposed project names remain unverified except INT-A01.
+
+**Execution order and gates:** [MAV-WORKFLOW-001 — W01–W10 portfolio GitHub workflow](MAVENU_GITHUB_PORTFOLIO_EXECUTION_WORKFLOW.md). The workflow places the first intelligence batch after initial CRM and campaign specification, and the second batch after the second full-stack mastery phase. This is a planning sequence, not an instruction to wait to commercialize a separately validated product.
 
 ## Child products and shared core — do not add to 53
 
