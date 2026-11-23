@@ -1,0 +1,41 @@
+name: Portfolio registry integrity
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "docs/MAVENU_GROUP_MASTER_AI_SAAS_PORTFOLIO_REGISTRY_2026.md"
+      - "docs/MAVENU_GITHUB_PORTFOLIO_EXECUTION_WORKFLOW.md"
+      - "docs/portfolio/manifest.json"
+      - "scripts/validate_portfolio_registry.py"
+      - ".github/workflows/portfolio-registry-integrity.yml"
+  pull_request:
+    paths:
+      - "docs/MAVENU_GROUP_MASTER_AI_SAAS_PORTFOLIO_REGISTRY_2026.md"
+      - "docs/MAVENU_GITHUB_PORTFOLIO_EXECUTION_WORKFLOW.md"
+      - "docs/portfolio/manifest.json"
+      - "scripts/validate_portfolio_registry.py"
+      - ".github/workflows/portfolio-registry-integrity.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-catalog:
+    name: Validate catalog IDs and workstream counts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out current commit
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Validate machine-readable manifest
+        run: python scripts/validate_portfolio_registry.py
+
+# Deliberately read-only: no deployments, CRM writes, lead outreach, or social posting.
