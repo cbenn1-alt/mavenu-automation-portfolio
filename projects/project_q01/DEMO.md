@@ -1,15 +1,19 @@
 # Q01 — Demo Script
 
-A 5-minute guided walkthrough. All data is synthetic. Start the app:
+A 5-minute guided walkthrough. All data is synthetic. The prototype binds
+only to IPv4 loopback (`127.0.0.1`) and has no multi-user authentication.
+Keep it on the presenter’s machine; do not expose it through a proxy or
+tunnel. Use a fresh temporary database for the rehearsal. Start the app:
 
 ```bash
 cd mavenu-portfolio
-MAVENU_DB_PATH=/tmp/q01-demo.db python3 run.py --port 8123
+demo_dir=$(mktemp -d)
+MAVENU_DB_PATH="$demo_dir/q01-demo.db" python3 run.py --port 8123
 ```
 
 ## 1. Ingest a batch of missed calls (1 min)
 
-Open `http://localhost:8123/project_q01`. Paste this CSV and import:
+Open `http://127.0.0.1:8123/project_q01`. Paste this CSV and import:
 
 ```
 timestamp,caller_id,ring_count,duration_seconds,transcript
