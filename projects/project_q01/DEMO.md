@@ -1,76 +1,54 @@
 # Q01 — Demo Script
 
-A 5-minute guided walkthrough. All data is synthetic. The prototype binds
-only to IPv4 loopback (`127.0.0.1`) and has no multi-user authentication.
-Keep it on the presenter’s machine; do not expose it through a proxy or
-tunnel. Use a fresh temporary database for the rehearsal. Start the app:
+A five-minute walkthrough with synthetic data. The prototype binds only
+to IPv4 loopback and does not have multi-user authentication. Keep it on
+the presenter’s machine. Do not proxy or tunnel it.
+
+Generate the fixture once and start with a fresh temporary database:
 
 ```bash
-cd mavenu-portfolio
 demo_dir=$(mktemp -d)
+python3 scripts/missed_call_demo_csv.py > "$demo_dir/missed-calls.csv"
+printf 'Fixture: %s\n' "$demo_dir/missed-calls.csv"
 MAVENU_DB_PATH="$demo_dir/q01-demo.db" python3 run.py --port 8123
 ```
 
-## 1. Ingest a batch of missed calls (1 min)
+## 1. Ingest and prioritize (1 min)
 
-Open `http://127.0.0.1:8123/project_q01`. Paste this CSV and import:
+At `http://127.0.0.1:8123/project_q01`, import the generated CSV and open
+the callback queue. The fictional calls are dated to the previous UTC
+weekday. At the top is the after-hours no-heat call (0.75); the quote
+request scores 0.35 and the long-ring call without voicemail scores 0.30.
+The queue combines urgency and age. Caller IDs appear masked.
 
-```
-timestamp,caller_id,ring_count,duration_seconds,transcript
-2026-10-23T21:15:00,7015550142,9,0,No heat in the house since last night
-2026-10-23T14:05:00,7015550199,3,0,Looking for a quote on a new furnace
-2026-10-23T09:40:00,7015550117,11,0,
-```
+## 2. Show duplicate protection and escalation (1 min)
 
-Narrate: "Three missed calls. The first is after-hours, waited 9 rings,
-and left a voicemail saying 'no heat' — the scorer gives it 0.75 with
-every point explained. The second is a daytime quote request at 0.35.
-The third waited 11 rings but said nothing: 0.30. Nobody's phone number
-is stored raw — the queue shows `••••••0142`."
+Import **the same generated file** again without regenerating it. All three
+calls are duplicates; the queue stays at three. Before claiming or recording
+an outcome for the urgent call, run the sweep twice in another terminal:
 
-## 2. Work the priority queue (2 min)
-
-Open `/project_q01/queue`. Point out the ordering: urgency × age decay,
-so the after-hours no-heat call sits on top.
-
-Open the top call, claim it ("Assign to: Rosa"), then log outcomes in
-order: `attempted → connected → booked`. Narrate each step:
-
-- "Claiming assigns a human without changing state — it's in the audit
-  trail as `call.claimed`."
-- "Each outcome is a state-machine transition. Try jumping
-  `pending → booked` on another call — the system rejects it with a 409.
-  Callbacks happen in order, on the record."
-
-## 3. Show the failure analysis (1 min)
-
-Ingest this row twice to show dedup:
-
-```
-2026-10-23T21:15:00,7015550142,9,0,No heat in the house since last night
+```bash
+curl --silent --show-error --fail -X POST http://127.0.0.1:8123/api/missed-calls/sla-sweep
+curl --silent --show-error --fail -X POST http://127.0.0.1:8123/api/missed-calls/sla-sweep
 ```
 
-"The duplicate is detected — same caller, same timestamp — no second
-row, and the audit trail records `call.duplicate_received`."
+The first response lists one call; the second lists none. The sweep only
+escalates **pending** high-urgency calls over two hours old. The first sweep
+records a notification stub. No message is sent.
 
-Then hit the SLA sweep: `POST /api/missed-calls/sla-sweep` (or via the
-test). "Any high-urgency call still pending past the 2-hour SLA gets
-escalated and an owner-notification **stub** is queued — a database row,
-not a sent message. The sweep is idempotent: run it twice, one stub."
+## 3. Work the queue (2 min)
+
+Claim the urgent call for Rosa. On a different pending call, try jumping
+straight to booked: the engine rejects the transition. On Rosa’s call, log
+`attempted → connected → booked`. Claiming and each transition are audited.
 
 ## 4. Close on the dashboard (1 min)
 
-Open `/project_q01/dashboard`: "Recovery rate — what fraction of missed
-calls turned into booked jobs. Median time-to-callback. Every number is
-computed from the database, and the test suite re-computes them with
-independent SQL to prove they reconcile."
+Open `/project_q01/dashboard`. Point out three missed calls, one booked
+(about 33% recovered), one escalation, and measured time to first callback.
+The timestamps represent an existing backlog, not live telephony.
 
-## Talking points for the honest-status questions
-
-- "The urgency scorer is a **ruleset, not a model** — the weights are on
-  the screen and the protocol is replaceable."
-- "There is **no telephony integration** — this processes call records.
-  A real deployment plugs a provider's webhook into `POST
-  /api/missed-calls`."
-- "**No TCPA review** has been done — real deployments need telecom
-  counsel before placing callbacks. That's documented in SECURITY.md."
+The urgency scorer is a ruleset, not a trained model. There is no telephony
+or notification delivery integration. No TCPA review has been completed.
+The fixture and operator rehearsal
+do not qualify a production rollout.
