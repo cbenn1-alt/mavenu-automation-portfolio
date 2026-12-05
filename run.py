@@ -26,16 +26,19 @@ def main() -> None:
     parser.add_argument("--db", default=None)
     args = parser.parse_args()
 
-    if args.port:
+    if args.port is not None:
         os.environ["MAVENU_PORT"] = str(args.port)
     if args.db:
         os.environ["MAVENU_DB_PATH"] = args.db
 
     settings = load_settings()
     app = create_app(settings)
-    log_system_event("app.started", {"port": settings.port, "db": settings.db_path})
-    print(f"Mavenu portfolio on http://localhost:{settings.port}/  (Ctrl-C to stop)")
-    make_server("", settings.port, app).serve_forever()
+    # This synthetic prototype exposes unauthenticated operator routes.
+    with make_server("127.0.0.1", settings.port, app) as server:
+        host, port = server.server_address
+        log_system_event("app.started", {"host": host, "port": port, "db": settings.db_path})
+        print(f"Mavenu portfolio on http://{host}:{port}/  (Ctrl-C to stop)", flush=True)
+        server.serve_forever()
 
 
 if __name__ == "__main__":
