@@ -42,3 +42,17 @@ estimate. Status vocabulary: `Implemented`, `Tested`, `Simulated`, `Demo`
   claimed in v1.
 - **Not claimed:** production deployment, real SaaS integrations, real
   users, real webhook traffic.
+
+## Repeatable webhook verification
+
+The `Webhook service and API validation` workflow runs the webhook service
+and WSGI API suites on relevant pull requests and default-branch updates.
+It uses hash-locked test dependencies, synthetic fixtures and in-process
+stubs; it does not contact production or verify a deployment.
+
+Run the same checks locally on Linux with Python 3.12:
+
+```sh
+python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/webhook-validation.txt
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q tests/test_webhooks.py tests/test_webhooks_api.py
+```
