@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import (Context, Decimal, DivisionByZero, InvalidOperation,
+                     Overflow, ROUND_HALF_EVEN, localcontext)
 from typing import Callable, Optional
 
 from .db import utcnow_iso
@@ -34,6 +35,13 @@ KPI_NAMES = (
 RATE_QUANT = Decimal("0.000001")
 #: Money totals are quantized to cents.
 MONEY_QUANT = Decimal("0.01")
+
+# Keep the existing standard Decimal behavior independent of caller settings.
+_KPI_CONTEXT = Context(
+    prec=28, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999,
+    capitals=1, clamp=0, flags=[],
+    traps=[InvalidOperation, DivisionByZero, Overflow],
+)
 
 #: v1 definition text: what each metric includes and excludes.
 V1_DOCS: dict[str, tuple[str, str, str]] = {
@@ -125,30 +133,31 @@ def compute_kpi(
     All inputs are already-aggregated Decimals/ints from staged rows.
     Returns None when the formula is undefined (zero denominator).
     """
-    if name == "revenue":
-        return revenue.quantize(MONEY_QUANT)
-    if name == "gross_margin":
-        if revenue == 0:
-            return None
-        if version == "v1":
-            return _quant_rate((revenue - costs) / revenue)
-        if version == "v2":
-            rework = CALLBACK_REWORK_COST * Decimal(callbacks)
-            return _quant_rate((revenue - costs - rework) / revenue)
-        raise KpiError(f"Unknown version {version!r} for KPI {name!r}")
-    if name == "callback_rate":
-        if jobs == 0:
-            return None
-        return _quant_rate(Decimal(callbacks) / Decimal(jobs))
-    if name == "average_ticket":
-        if jobs == 0:
-            return None
-        return (revenue / Decimal(jobs)).quantize(MONEY_QUANT)
-    if name == "bookings_per_tech_day":
-        if tech_days == 0:
-            return None
-        return _quant_rate(Decimal(jobs) / tech_days)
-    raise KpiError(f"Unknown KPI {name!r}")
+    with localcontext(_KPI_CONTEXT):
+        if name == "revenue":
+            return revenue.quantize(MONEY_QUANT)
+        if name == "gross_margin":
+            if revenue == 0:
+                return None
+            if version == "v1":
+                return _quant_rate((revenue - costs) / revenue)
+            if version == "v2":
+                rework = CALLBACK_REWORK_COST * Decimal(callbacks)
+                return _quant_rate((revenue - costs - rework) / revenue)
+            raise KpiError(f"Unknown version {version!r} for KPI {name!r}")
+        if name == "callback_rate":
+            if jobs == 0:
+                return None
+            return _quant_rate(Decimal(callbacks) / Decimal(jobs))
+        if name == "average_ticket":
+            if jobs == 0:
+                return None
+            return (revenue / Decimal(jobs)).quantize(MONEY_QUANT)
+        if name == "bookings_per_tech_day":
+            if tech_days == 0:
+                return None
+            return _quant_rate(Decimal(jobs) / tech_days)
+        raise KpiError(f"Unknown KPI {name!r}")
 
 
 def aggregate(rows: list[dict]) -> dict:
@@ -157,25 +166,26 @@ def aggregate(rows: list[dict]) -> dict:
     Each row: {'revenue': Decimal, 'costs': Decimal, 'is_callback': bool,
     'tech_days': Decimal}.
     """
-    revenue = Decimal("0")
-    costs = Decimal("0")
-    tech_days = Decimal("0")
-    jobs = 0
-    callbacks = 0
-    for row in rows:
-        revenue += row["revenue"]
-        costs += row["costs"]
-        tech_days += row["tech_days"]
-        jobs += 1
-        if row["is_callback"]:
-            callbacks += 1
-    return {
-        "revenue": revenue,
-        "costs": costs,
-        "tech_days": tech_days,
-        "jobs": jobs,
-        "callbacks": callbacks,
-    }
+    with localcontext(_KPI_CONTEXT):
+        revenue = Decimal("0")
+        costs = Decimal("0")
+        tech_days = Decimal("0")
+        jobs = 0
+        callbacks = 0
+        for row in rows:
+            revenue += row["revenue"]
+            costs += row["costs"]
+            tech_days += row["tech_days"]
+            jobs += 1
+            if row["is_callback"]:
+                callbacks += 1
+        return {
+            "revenue": revenue,
+            "costs": costs,
+            "tech_days": tech_days,
+            "jobs": jobs,
+            "callbacks": callbacks,
+        }
 
 
 def compute_all(rows: list[dict], definitions: dict[str, KpiDefinition]) -> dict[str, Optional[Decimal]]:

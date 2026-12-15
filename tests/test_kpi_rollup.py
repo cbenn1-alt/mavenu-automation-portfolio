@@ -12,7 +12,7 @@ Each fixture CSV has 1 planted bad row (quarantined with a reason).
 import csv
 import io
 import json
-from decimal import Decimal
+from decimal import Decimal, Inexact, ROUND_UP, localcontext
 
 import pytest
 
@@ -546,3 +546,21 @@ def test_quarantine_keeps_source_cells_after_partial_numeric_validation(seeded):
         "job_id": "bad", "completed_date": "2026-09-03", "revenue": "20.00",
         "costs": "5.00", "is_callback": "maybe", "tech_days": "1.0",
     }
+
+def test_rollup_results_do_not_depend_on_callers_decimal_context(seeded):
+    for location, csv_text in [
+        ("north", NORTH_CSV), ("south", SOUTH_CSV), ("west", WEST_CSV),
+    ]:
+        kp.ingest_csv(seeded, location, PERIOD, csv_text)
+
+    expected = {name: str(value) for name, value in _hand(ROLLUP).items()}
+    expected_north = {name: str(value) for name, value in _hand(NORTH).items()}
+    with localcontext() as caller:
+        caller.prec = 5
+        caller.rounding = ROUND_UP
+        caller.traps[Inexact] = True
+        assert kp.compute_location_kpis(seeded, "north", PERIOD) == expected_north
+        assert kp.compute_rollup(seeded, PERIOD) == expected
+        assert (caller.prec, caller.rounding, caller.traps[Inexact]) == (
+            5, ROUND_UP, True,
+        )

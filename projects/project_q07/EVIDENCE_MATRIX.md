@@ -36,3 +36,10 @@ Non-finite revenue, cost, or technician-day cells are quarantined with
 their field-specific reason and original mapped cells. Other rows still stage, and rollups use only
 valid decimal inputs. The synthetic core suite covers both NaN forms and
 both infinities for each field; hosted validation also exercises the API.
+
+## Reproducible rounding
+
+Location and portfolio calculations use a private 28-digit Decimal context
+with half-even rounding, regardless of caller precision, rounding, or traps.
+The rollup regression checks the same hand-computed values under a deliberately
+different caller context. This does not extend supported numeric input ranges.
