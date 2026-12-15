@@ -40,3 +40,11 @@ estimate. Status vocabulary: `Implemented`, `Tested`, `Simulated`, `Demo`
 - **Not demonstrated:** real telephony hookup, actual notification
   delivery, TCPA-compliant dialing, authenticated multi-user access,
   retention enforcement.
+
+
+## Callback update consistency
+
+Assignment and outcome writes must match the current workflow state. The
+database applies each change with its audit row, or rolls back both. The
+synthetic service suite covers interleaved updates from separate SQLite
+connections and audit-write failure for both operations.
