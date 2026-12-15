@@ -32,6 +32,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install locked test dependencies
-        run: python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/webhook-validation.txt
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/webhook-validation.txt
       - name: Run synthetic webhook service and WSGI tests
         run: python -m pytest -q tests/test_webhooks.py tests/test_webhooks_api.py
