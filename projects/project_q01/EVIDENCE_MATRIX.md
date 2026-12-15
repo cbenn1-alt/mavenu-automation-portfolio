@@ -48,3 +48,11 @@ Assignment and outcome writes must match the current workflow state. The
 database applies each change with its audit row, or rolls back both. The
 synthetic service suite covers interleaved updates from separate SQLite
 connections and audit-write failure for both operations.
+
+
+## Escalation sweep consistency
+
+The sweep rechecks that a call is still pending and not already escalated.
+The flag, notification stub, and audit row commit together. Interleaved
+SQLite workers and an audit-write failure are covered by synthetic tests.
+No notification is sent.

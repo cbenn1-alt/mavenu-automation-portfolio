@@ -365,3 +365,53 @@ def test_operator_update_rolls_back_when_audit_write_fails(conn, monkeypatch, op
             _operator_update(conn, operation)
     assert mc.get_call(conn, "MC-000001") == before
     assert mc.call_events(conn, before["id"]) == history
+
+def _overdue_call(conn):
+    mc.ingest_event(conn, event("2026-10-23T07:00:00", C1), now=T0)
+    conn.execute("UPDATE missed_calls SET urgency_score = 0.85")
+    conn.commit()
+    return mc.get_call(conn, "MC-000001")
+
+
+@pytest.mark.parametrize("winner", ["sweep", "operator"])
+def test_sla_sweep_revalidates_stale_candidate(conn, settings, monkeypatch, winner):
+    call = _overdue_call(conn)
+    age = mc._age_hours
+    raced = False
+
+    def age_with_interleaving(ts, now):
+        nonlocal raced
+        if not raced:
+            raced = True
+            other = get_connection(settings.db_path)
+            try:
+                if winner == "sweep":
+                    assert len(mc.sweep_sla(other, now=T0)) == 1
+                else:
+                    mc.log_outcome(other, call["public_id"], "attempted", "agent:demo", now=T0)
+            finally:
+                other.close()
+        return age(ts, now)
+
+    monkeypatch.setattr(mc, "_age_hours", age_with_interleaving)
+    assert mc.sweep_sla(conn, now=T0) == []
+    expected = int(winner == "sweep")
+    assert conn.execute("SELECT COUNT(*) FROM owner_notifications").fetchone()[0] == expected
+    assert sum(row["event_type"] == "call.escalated" for row in mc.call_events(conn, call["id"])) == expected
+
+
+def test_sla_sweep_rolls_back_notification_and_flag_on_audit_failure(conn, monkeypatch):
+    call = _overdue_call(conn)
+    history = mc.call_events(conn, call["id"])
+
+    def fail_audit(*args, **kwargs):
+        raise sqlite3.OperationalError("test audit write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mc, "_record_call_event", fail_audit)
+        with pytest.raises(sqlite3.OperationalError, match="audit write failure"):
+            mc.sweep_sla(conn, now=T0)
+    assert mc.get_call(conn, call["public_id"]) == call
+    assert conn.execute("SELECT COUNT(*) FROM owner_notifications").fetchone()[0] == 0
+    assert mc.call_events(conn, call["id"]) == history
+    assert len(mc.sweep_sla(conn, now=T0)) == 1
