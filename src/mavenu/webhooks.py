@@ -174,6 +174,7 @@ def record_lineage(
     actor: str = "hub",
     detail: Optional[dict[str, Any]] = None,
     created: Optional[str] = None,
+    commit: bool = True,
 ) -> int:
     """Append one lineage row. The lineage log is never updated or deleted."""
     cur = conn.execute(
@@ -190,7 +191,8 @@ def record_lineage(
             created or utcnow_iso(),
         ),
     )
-    conn.commit()
+    if commit:
+        conn.commit()
     return cur.lastrowid
 
 

@@ -20,7 +20,7 @@ estimate. Status vocabulary: `Implemented`, `Tested`, `Simulated`, `Demo`
 | Every delivery attempt logged (append-only) | Implemented, Tested | `webhook_attempts`; `test_every_attempt_logged` (attempt_no + ok per row) |
 | Poison events dead-letter; loop never halts | Implemented, Tested | `webhooks.process_batch` per-event isolation; 8 poison shapes; **5,000-payload seeded fuzz, zero crashes** (`test_fuzz_5000_malformed_payloads_zero_crashes`) |
 | Every event reaches a terminal state | Tested | `test_every_event_reaches_terminal_state_mixed_batch` (13 events → 4/8/1 split); fuzz terminal-state assertion |
-| Dead-letter replay | Implemented, Tested | `delivery.replay_dead_letter`; `test_replay_delivery_dead_letter_requeues`, `test_replay_malformed_dead_letter_refused`; API replay tests |
+| Dead-letter replay (one claim per failed delivery record) | Implemented, Tested | `delivery.replay_dead_letter`; `test_replay_delivery_dead_letter_requeues`, `test_replay_malformed_dead_letter_refused`; API replay tests |
 | Transform actions never re-enter routing | Implemented | `router.apply_routes` loop guard; `test_transform_action_stores_derived_and_never_reroutes`; ARCHITECTURE.md |
 | Full payloads never logged (redacted summaries only) | Implemented, Tested | `webhooks.redacted_summary`; `test_redacted_summary_never_contains_values`, `test_log_action_emits_redacted_line` |
 | Migration rollback tested for real | Implemented, Tested | `007_webhook_hub.down.sql`; `test_migration_007_down_step_rolls_back_for_real` (run 2026-10-23) |

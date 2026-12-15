@@ -12,6 +12,7 @@ use the documented TEST-ONLY secrets in webhooks.TEST_WEBHOOK_SECRETS.
 """
 import json
 import random
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -929,6 +930,44 @@ def test_replay_delivery_dead_letter_requeues(conn):
         "SELECT replayed FROM webhook_dead_letters WHERE id = ?", (dead[0]["id"],)
     ).fetchone()
     assert row["replayed"] == 1
+
+    original_lineage = wh.get_lineage(conn, "rp-1")
+    calls = []
+    repeated = delivery.replay_dead_letter(
+        conn, dead[0]["id"], {"stub:fail": lambda d, e: calls.append(d)}, now=T0
+    )
+    assert repeated == {"replayed": False, "delivery_id": result["delivery_id"]}
+    assert calls == []
+    assert wh.get_lineage(conn, "rp-1") == original_lineage
+    assert wh.event_status(conn, "rp-1") == "delivered"
+
+
+def test_delivery_replay_rolls_back_claim_if_queue_lineage_fails(conn, monkeypatch):
+    queued = _enqueue(conn, "replay-rollback", "stub:fail", now=T0, max_attempts=1)
+    delivery.run_delivery_loop(conn, _failing_endpoints(), now=T0)
+    dead = delivery.list_dead_letters(conn)[0]
+    before = wh.get_lineage(conn, "replay-rollback")
+    original = delivery.record_lineage
+
+    def fail_queue_audit(db, event_id, to_state, **fields):
+        if to_state == "queued":
+            raise sqlite3.OperationalError("test-only audit write failure")
+        return original(db, event_id, to_state, **fields)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(delivery, "record_lineage", fail_queue_audit)
+        with pytest.raises(sqlite3.OperationalError, match="audit write failure"):
+            delivery.replay_dead_letter(conn, dead["id"], {}, now=T0)
+
+    assert delivery.list_dead_letters(conn)[0]["replayed"] == 0
+    assert conn.execute(
+        "SELECT state, attempts FROM webhook_deliveries WHERE id=?", (queued["id"],)
+    ).fetchone()[:] == ("dead_lettered", 1)
+    assert wh.get_lineage(conn, "replay-rollback") == before
+    result = delivery.replay_dead_letter(
+        conn, dead["id"], {"stub:fail": lambda d, e: {"ok": True}}, now=T0
+    )
+    assert result["loop"]["delivered"] == 1
 
 
 def test_replay_malformed_dead_letter_refused(conn):
