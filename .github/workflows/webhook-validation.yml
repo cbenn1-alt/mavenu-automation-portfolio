@@ -2,14 +2,18 @@ name: Webhook service and API validation
 
 on:
   pull_request:
-    paths: &webhook_paths
+    paths:
       - '.github/workflows/webhook-validation.yml'
       - '.github/requirements/webhook-validation.txt'
       - 'src/**'
       - 'tests/**'
   push:
     branches: [main]
-    paths: *webhook_paths
+    paths:
+      - '.github/workflows/webhook-validation.yml'
+      - '.github/requirements/webhook-validation.txt'
+      - 'src/**'
+      - 'tests/**'
 
 permissions:
   contents: read
