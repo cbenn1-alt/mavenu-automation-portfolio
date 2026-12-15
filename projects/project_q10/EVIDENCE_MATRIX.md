@@ -12,7 +12,7 @@ estimate. Status vocabulary: `Implemented`, `Tested`, `Simulated`, `Demo`
 | Append-only event store; status derived from lineage | Implemented, Tested | `007_webhook_hub.sql` (no UPDATE/DELETE paths in code); `webhooks.event_status`; lineage-chain tests |
 | Full lineage `received → routed → queued → delivered \| dead_lettered \| rejected` | Implemented, Tested | `webhooks.record_lineage`; `test_full_lineage_received_routed_queued_delivered`, rejected-chain assertion in strict tests, `api_wh_event` detail test |
 | Versioned routing rules (type + conditions → actions) | Implemented, Tested | `router.create_rule/update_rule/delete_rule`; version-bump test; `test_rule_matching_event_type_wildcard_disabled`, `test_priority_ordering`, 16-operator condition matrix |
-| Dry-run shows what would happen, zero side effects; parity with real run | Implemented, Tested | `router.dry_run`; `test_dry_run_parity_with_real_run`; API `test_dry_run_endpoint` |
+| Dry-run shows what would happen, zero side effects; parity with real run | Implemented, Tested | `router.dry_run`; `test_dry_run_parity_with_real_run`, `test_dry_run_uses_one_snapshot_for_matches_and_actions`; API `test_dry_run_endpoint` |
 | Retry with exponential backoff on injectable clock | Implemented, Tested | `delivery.backoff_delay_seconds`; `test_backoff_schedule_exact` (T0+30/90/210/450s asserted exactly) |
 | Dead-letter after N attempts | Implemented, Tested | `delivery.dead_letter`; `test_dead_letter_after_max_attempts` (5- and 3-attempt variants), `test_every_attempt_logged` |
 | Unknown endpoints dead-letter immediately | Implemented, Tested | `test_unknown_endpoint_dead_letters_immediately`; API replay test |
