@@ -486,15 +486,18 @@ def claim_call(
     if not assignee or not assignee.strip():
         raise ValidationError({"assignee": "An assignee name is required."})
     now = utcnow_iso()
-    conn.execute(
-        "UPDATE missed_calls SET assigned_to = ?, updated_at = ? WHERE id = ?",
-        (assignee.strip(), now, call["id"]),
-    )
-    conn.commit()
-    _record_call_event(
-        conn, call["id"], public_id, "call.claimed", actor,
-        detail={"assigned_to": assignee.strip()},
-    )
+    with conn:
+        updated = conn.execute(
+            "UPDATE missed_calls SET assigned_to = ?, updated_at = ? WHERE id = ? AND state = ?",
+            (assignee.strip(), now, call["id"], call["state"]),
+        )
+        if updated.rowcount != 1:
+            raise InvalidTransition("The call changed before assignment. Refresh and try again.")
+        # _record_call_event commits both the assignment and its audit row.
+        _record_call_event(
+            conn, call["id"], public_id, "call.claimed", actor,
+            detail={"assigned_to": assignee.strip()}, created=now,
+        )
     return get_call(conn, public_id)
 
 
@@ -523,15 +526,18 @@ def log_outcome(
     if to_state in ("booked", "lost"):
         stamp_updates["outcome_at"] = now_iso
     sets = ", ".join(f"{k} = ?" for k in stamp_updates)
-    conn.execute(
-        f"UPDATE missed_calls SET {sets} WHERE id = ?",
-        (*stamp_updates.values(), call["id"]),
-    )
-    conn.commit()
-    _record_call_event(
-        conn, call["id"], public_id, f"call.{to_state}", actor,
-        from_state=call["state"], to_state=to_state, created=now_iso,
-    )
+    with conn:
+        updated = conn.execute(
+            f"UPDATE missed_calls SET {sets} WHERE id = ? AND state = ?",
+            (*stamp_updates.values(), call["id"], call["state"]),
+        )
+        if updated.rowcount != 1:
+            raise InvalidTransition("The call changed before the outcome was recorded. Refresh and try again.")
+        # _record_call_event commits both the outcome and its audit row.
+        _record_call_event(
+            conn, call["id"], public_id, f"call.{to_state}", actor,
+            from_state=call["state"], to_state=to_state, created=now_iso,
+        )
     return get_call(conn, public_id)
 
 

@@ -2,12 +2,13 @@
 
 All caller IDs below are synthetic fixtures (fictional 555 numbers).
 """
+import sqlite3
 from datetime import datetime, timezone
 
 import pytest
 
 from mavenu import missed_calls as mc
-from mavenu.db import applied_migrations, rollback_migration, run_migrations
+from mavenu.db import applied_migrations, get_connection, rollback_migration, run_migrations
 from mavenu.validation import ValidationError
 from mavenu.workflow import CALL_WORKFLOW, TERMINAL_CALL_STATES, InvalidTransition
 
@@ -311,3 +312,56 @@ def test_rollback_unapplied_migration_is_noop(conn):
     rollback_migration(conn, "003_missed_calls.sql")
     assert rollback_migration(conn, "003_missed_calls.sql") is False
     run_migrations(conn)
+
+def _operator_update(conn, operation):
+    if operation == "claim":
+        return mc.claim_call(conn, "MC-000001", "Rosa", "agent:demo")
+    return mc.log_outcome(conn, "MC-000001", "attempted", "agent:demo", now=T0)
+
+
+@pytest.mark.parametrize("operation", ["claim", "outcome"])
+def test_operator_update_cannot_overwrite_newer_terminal_state(conn, settings, monkeypatch, operation):
+    mc.ingest_event(conn, event("2026-10-23T10:00:00", C1), now=T0)
+    read = mc.get_call
+    raced = False
+
+    def read_with_interleaving(db, public_id):
+        nonlocal raced
+        original = read(db, public_id)
+        if not raced:
+            raced = True
+            other = get_connection(settings.db_path)
+            try:
+                mc.log_outcome(other, public_id, "lost", "agent:other", now=T0)
+            finally:
+                other.close()
+        return original
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mc, "get_call", read_with_interleaving)
+        with pytest.raises(InvalidTransition):
+            _operator_update(conn, operation)
+    call = read(conn, "MC-000001")
+    assert call["state"] == "lost"
+    assert call["assigned_to"] is None
+    assert call["attempted_at"] is None
+    assert [row["event_type"] for row in mc.call_events(conn, call["id"])] == [
+        "call.received", "call.scored", "call.lost"
+    ]
+
+
+@pytest.mark.parametrize("operation", ["claim", "outcome"])
+def test_operator_update_rolls_back_when_audit_write_fails(conn, monkeypatch, operation):
+    mc.ingest_event(conn, event("2026-10-23T10:00:00", C1), now=T0)
+    before = mc.get_call(conn, "MC-000001")
+    history = mc.call_events(conn, before["id"])
+
+    def fail_audit(*args, **kwargs):
+        raise sqlite3.OperationalError("test audit write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mc, "_record_call_event", fail_audit)
+        with pytest.raises(sqlite3.OperationalError, match="audit write failure"):
+            _operator_update(conn, operation)
+    assert mc.get_call(conn, "MC-000001") == before
+    assert mc.call_events(conn, before["id"]) == history

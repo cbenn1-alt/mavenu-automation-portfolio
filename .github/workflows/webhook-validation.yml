@@ -1,4 +1,4 @@
-name: Webhook service and API validation
+name: Webhook and missed-call service validation
 
 on:
   pull_request:
@@ -36,3 +36,5 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r .github/requirements/webhook-validation.txt
       - name: Run synthetic webhook service and WSGI tests
         run: python -m pytest -q tests/test_webhooks.py tests/test_webhooks_api.py
+      - name: Run synthetic missed-call service tests
+        run: python -m pytest -q tests/test_missed_calls.py
