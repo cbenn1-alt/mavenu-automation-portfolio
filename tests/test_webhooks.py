@@ -436,6 +436,25 @@ def test_dry_run_parity_with_real_run(conn, secrets, ok_endpoints, seeded, capsy
     assert [e["rule_name"] for e in executed] == [a["rule_name"] for a in dry["actions"]]
 
 
+def test_dry_run_uses_one_snapshot_for_matches_and_actions(conn, monkeypatch):
+    rule = router.create_rule(conn, name="snapshot", actions=[{"type": "log"}])
+    envelope = {"event_id": "snapshot", "event_type": "lead.created", "payload": {}}
+    match_rules = router.match_rules
+    reads = 0
+
+    def read_snapshot(db, event):
+        nonlocal reads
+        reads += 1
+        rows = match_rules(db, event)
+        return [{**row, "version": row["version"] + reads - 1} for row in rows]
+
+    monkeypatch.setattr(router, "match_rules", read_snapshot)
+    result = router.dry_run(conn, envelope)
+    assert reads == 1
+    assert result["matched_rules"][0]["version"] == rule["version"]
+    assert result["actions"][0]["rule_version"] == rule["version"]
+
+
 def test_transform_action_stores_derived_and_never_reroutes(conn, ok_endpoints):
     router.create_rule(
         conn, name="xform", event_type="booking.created",

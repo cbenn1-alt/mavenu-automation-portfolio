@@ -246,8 +246,12 @@ def plan_actions(
     Shared by dry_run() and apply_routes(): parity between the two is the
     point, and the test suite pins it.
     """
+    return _plan_matched_rules(match_rules(conn, envelope))
+
+
+def _plan_matched_rules(rules: list[dict[str, Any]]) -> list[dict[str, Any]]:
     plan = []
-    for rule in match_rules(conn, envelope):
+    for rule in rules:
         for action in json.loads(rule["actions_json"]):
             plan.append({
                 "rule_id": rule["id"],
@@ -260,8 +264,8 @@ def plan_actions(
 
 def dry_run(conn: sqlite3.Connection, envelope: Mapping[str, Any]) -> dict[str, Any]:
     """Show what apply_routes() WOULD do — zero side effects."""
-    plan = plan_actions(conn, envelope)
-    matched = [r for r in match_rules(conn, envelope)]
+    matched = match_rules(conn, envelope)
+    plan = _plan_matched_rules(matched)
     return {
         "event_id": envelope.get("event_id"),
         "event_type": envelope.get("event_type"),
