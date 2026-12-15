@@ -2,6 +2,7 @@
 import io
 import json
 
+from mavenu import reconcile
 from tests.conftest import wsgi_call
 from tests.test_reconciliation import EXPECTED, INVOICES_CSV, NOW, PAYMENTS_CSV
 
@@ -142,7 +143,8 @@ def test_exception_transition_unknown_id(app):
     assert status == 404
 
 
-def test_aging_endpoint(app):
+def test_aging_endpoint(app, monkeypatch):
+    monkeypatch.setattr(reconcile, "_now_or", lambda now: NOW if now is None else now)
     load(app)
     status, _, body = api(app, "GET", "/api/reconciliation/aging")
     assert status == 200

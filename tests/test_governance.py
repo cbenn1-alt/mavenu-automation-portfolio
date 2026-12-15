@@ -1,5 +1,8 @@
 """Project P05 — service tests (stdlib only). All data synthetic."""
 import json
+from datetime import datetime
+
+from mavenu import governance
 
 import pytest
 
@@ -281,7 +284,14 @@ def test_rule_dedup_bumps_count_within_window(conn):
     assert len(list_alerts(conn, status="open")) == 2
 
 
-def test_silenced_rule_does_not_fire_but_is_logged(conn):
+def test_silenced_rule_does_not_fire_but_is_logged(conn, monkeypatch):
+    class FixtureClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            instant = cls.fromisoformat(T0)
+            return instant.replace(tzinfo=None) if tz is None else instant.astimezone(tz)
+
+    monkeypatch.setattr(governance, "datetime", FixtureClock)
     check, rule = _queue_rule_setup(conn)
     silence_rule(conn, rule["id"], "2026-11-09T00:00:00+00:00")
     _pending_calls(conn, 21)

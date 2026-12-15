@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 
 import pytest
 
+from mavenu import cadence
 from mavenu import estimates as es
 from tests.conftest import wsgi_call
 
@@ -218,7 +219,8 @@ def test_api_cadence_rules_get_and_replace(app):
     assert status == 422
 
 
-def test_api_cadence_run_queues_due_steps(app, settings):
+def test_api_cadence_run_queues_due_steps(app, settings, monkeypatch):
+    monkeypatch.setattr(cadence, "_now_or", lambda now: T0 if now is None else now)
     create_sent(app, settings, days_ago=10)
     status, _, body = api(app, "POST", "/api/cadence/run")
     assert status == 200
