@@ -192,6 +192,13 @@ def _circuit_on_failure(conn: sqlite3.Connection, endpoint: str, now: datetime) 
 # ---------------------------------------------------------------------------
 # Dead-letter store
 # ---------------------------------------------------------------------------
+def _has_pending_delivery(conn: sqlite3.Connection, event_id: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM webhook_deliveries WHERE event_id = ? AND state = 'queued' LIMIT 1",
+        (event_id,),
+    ).fetchone() is not None
+
+
 def dead_letter(
     conn: sqlite3.Connection,
     event_id: str,
@@ -204,8 +211,9 @@ def dead_letter(
 ) -> int:
     """Dead-letter an event (and optionally one of its deliveries).
 
-    Records the dead-letter row AND the terminal ``dead_lettered`` lineage
-    transition. The detail is redacted — never the full payload.
+    Record the failed destination immediately. A delivery-level failure is
+    terminal for the event only if other destinations are no longer queued.
+    Event-level failures remain terminal immediately. Details are redacted.
     """
     created = created or utcnow_iso()
     try:
@@ -224,7 +232,9 @@ def dead_letter(
          json.dumps(detail or {}, sort_keys=True), created),
     )
     conn.commit()
-    if from_state not in ("dead_lettered",):
+    if from_state != "dead_lettered" and (
+        delivery_id is None or not _has_pending_delivery(conn, event_id)
+    ):
         record_lineage(
             conn, event_id, "dead_lettered", from_state=from_state,
             actor=actor, created=created,
@@ -345,14 +355,16 @@ def settle_event(
 ) -> Optional[str]:
     """Move an event to a terminal lineage state when nothing is pending.
 
-    * any dead-letter rows → ``dead_lettered``
-    * all deliveries ``delivered`` (or none exist) → ``delivered``
-    * otherwise → nothing pending yet; leave as-is.
+    * any pending delivery → leave the event open
+    * otherwise, unreplayed dead letters → ``dead_lettered``
+    * otherwise → ``delivered``
     Returns the terminal state recorded, or None when not terminal yet.
     """
     current = event_status(conn, event_id)
     if current in ("delivered", "dead_lettered", "rejected"):
         return current
+    if _has_pending_delivery(conn, event_id):
+        return None
     created = (now or utcnow()).isoformat()
     # Only non-replayed dead letters block the delivered terminal state:
     # a replayed dead letter means the event got a second chance.
@@ -366,16 +378,9 @@ def settle_event(
                        actor=actor, created=created,
                        detail={"dead_letters": dl_count})
         return "dead_lettered"
-    pending = conn.execute(
-        "SELECT COUNT(*) AS c FROM webhook_deliveries"
-        " WHERE event_id = ? AND state = 'queued'",
-        (event_id,),
-    ).fetchone()["c"]
-    if pending == 0:
-        record_lineage(conn, event_id, "delivered", from_state=current,
-                       actor=actor, created=created, detail={})
-        return "delivered"
-    return None
+    record_lineage(conn, event_id, "delivered", from_state=current,
+                   actor=actor, created=created, detail={})
+    return "delivered"
 
 
 def run_delivery_loop(
