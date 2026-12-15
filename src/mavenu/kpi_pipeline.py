@@ -54,7 +54,7 @@ CANONICAL_FIELDS = (
     "tech_days",
 )
 
-PERIOD_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+PERIOD_RE = re.compile(r"[0-9]{4}-(?:0[1-9]|1[0-2])")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 _TRUE = {"y", "yes", "true", "1", "t"}
@@ -206,6 +206,13 @@ def _parse_date(raw: str) -> Optional[str]:
     return text
 
 
+def _reporting_period(period: str) -> str:
+    period = (period or "").strip()
+    if not PERIOD_RE.fullmatch(period) or period.startswith("0000-"):
+        raise KpiPipelineError(f"period must be 'YYYY-MM', got {period!r}")
+    return period
+
+
 def ingest_csv(
     conn: sqlite3.Connection,
     location_code: str,
@@ -228,10 +235,7 @@ def ingest_csv(
     """
     import hashlib
 
-    period = (period or "").strip()
-    if not PERIOD_RE.match(period):
-        raise KpiPipelineError(
-            f"period must be 'YYYY-MM', got {period!r}")
+    period = _reporting_period(period)
     location_id, map_id, schema_map, schema_version = get_schema_map(
         conn, location_code)
     label = (label or "").strip()
@@ -519,6 +523,7 @@ def compute_location_kpis(
     clock: Callable[[], str] = utcnow_iso,
 ) -> dict[str, Optional[str]]:
     """Compute the five KPIs for one location + period (current definitions)."""
+    period = _reporting_period(period)
     row = conn.execute(
         "SELECT id FROM kpi_locations WHERE code = ?",
         (location_code.strip().lower(),),
@@ -546,6 +551,7 @@ def compute_rollup(
     The rollup aggregates every staged row for the period — every
     consolidated number traces to its source rows via kpi_lineage.
     """
+    period = _reporting_period(period)
     definitions = kpi_defs.get_current_definitions(conn)
     rows = _staged_rows(conn, period, None)
     values = kpi_defs.compute_all(rows, definitions)
@@ -610,6 +616,7 @@ def restate_period(
     restatement row, and fresh rows are computed with full lineage.
     Values whose definition is still current are recomputed in place.
     """
+    period = _reporting_period(period)
     reason = (reason or "").strip()
     if not reason:
         raise KpiPipelineError("restatement reason is required")

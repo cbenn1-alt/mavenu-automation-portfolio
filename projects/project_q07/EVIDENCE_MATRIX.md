@@ -43,3 +43,9 @@ Location and portfolio calculations use a private 28-digit Decimal context
 with half-even rounding, regardless of caller precision, rounding, or traps.
 The rollup regression checks the same hand-computed values under a deliberately
 different caller context. This does not extend supported numeric input ranges.
+
+## Reporting month validation
+
+Ingest, location and portfolio computations, and restatements require a
+calendar month in ASCII YYYY-MM (year 0001–9999). Surrounding whitespace
+is trimmed. Invalid months are rejected before any KPI state changes.

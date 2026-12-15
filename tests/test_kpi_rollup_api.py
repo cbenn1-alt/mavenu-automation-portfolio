@@ -255,3 +255,23 @@ def test_web_compute_form_redirects(api_seed):
         content_type="application/x-www-form-urlencoded")
     assert status == 303
     assert headers["Location"] == "/project_q07/kpi?period=2026-09"
+
+
+@pytest.mark.parametrize("period", ["2026-00", "2026-13", "2026-9", "0000-01", "２０２６-09"])
+def test_invalid_reporting_period_does_not_write_kpi_state(api_seed, period):
+    conn = api_seed._conn()
+    try:
+        before = list(conn.iterdump())
+        for endpoint, payload in [
+            ("upload", {"location_code": "north", "csv": NORTH_CSV}),
+            ("compute", {}),
+            ("restate", {"reason": "fixture recomputation"}),
+        ]:
+            status, _, body = post_json(api_seed, f"/api/kpi/{endpoint}", {
+                **payload, "period": period,
+            })
+            assert status == 422, (endpoint, body)
+            assert "YYYY-MM" in json.loads(body)["error"]["message"]
+        assert list(conn.iterdump()) == before
+    finally:
+        conn.close()
