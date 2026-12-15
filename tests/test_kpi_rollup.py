@@ -11,6 +11,7 @@ Each fixture CSV has 1 planted bad row (quarantined with a reason).
 """
 import csv
 import io
+import json
 from decimal import Decimal
 
 import pytest
@@ -515,3 +516,33 @@ def test_migration_010_down_step_rolls_back_for_real(tmp_path):
         assert kp.list_locations(conn)[0]["code"] == "north"
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("field,column", [("revenue", 2), ("costs", 3), ("tech_days", 5)])
+@pytest.mark.parametrize("invalid", ["NaN", "sNaN", "Infinity", "-Infinity"])
+def test_nonfinite_metric_is_quarantined_without_losing_valid_rows(seeded, field, column, invalid):
+    bad = ["bad", "2026-09-03", "20.00", "5.00", "N", "1.0"]
+    bad[column] = invalid
+    csv_text = (NORTH_CSV.splitlines()[0] + "\n" + ",".join(bad)
+                + "\ngood,2026-09-03,20.00,5.00,N,1.0\n")
+    stats = kp.ingest_csv(seeded, "north", PERIOD, csv_text, actor="tester")
+    assert (stats["staged"], stats["quarantined"]) == (1, 1)
+    quarantine = kp.list_quarantine(seeded, period=PERIOD)
+    assert [item["reason"] for item in quarantine] == [f"invalid_{field}:{invalid}"]
+    rollup = kp.compute_rollup(seeded, PERIOD)
+    assert rollup["revenue"] == "20.00"
+    assert rollup["gross_margin"] == "0.750000"
+    assert rollup["bookings_per_tech_day"] == "1.000000"
+
+def test_quarantine_keeps_source_cells_after_partial_numeric_validation(seeded):
+    csv_text = (NORTH_CSV.splitlines()[0] + "\n"
+                "bad,2026-09-03,20.00,5.00,maybe,1.0\n"
+                "good,2026-09-03,20.00,5.00,N,1.0\n")
+    stats = kp.ingest_csv(seeded, "north", PERIOD, csv_text, actor="tester")
+    assert (stats["staged"], stats["quarantined"]) == (1, 1)
+    entry, = kp.list_quarantine(seeded, period=PERIOD)
+    assert entry["reason"] == "invalid_is_callback:maybe"
+    assert json.loads(entry["raw_json"]) == {
+        "job_id": "bad", "completed_date": "2026-09-03", "revenue": "20.00",
+        "costs": "5.00", "is_callback": "maybe", "tech_days": "1.0",
+    }

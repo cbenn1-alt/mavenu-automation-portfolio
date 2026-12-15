@@ -46,7 +46,7 @@ estimate. Status vocabulary: `Implemented`, `Tested`, `Simulated`, `Demo`
 
 ## Repeatable webhook verification
 
-The `Webhook and missed-call service validation` workflow runs the webhook service
+The `Synthetic portfolio service validation` workflow runs the webhook service
 and WSGI API suites on relevant pull requests and default-branch updates.
 It uses hash-locked test dependencies, synthetic fixtures and in-process
 stubs; it does not contact production or verify a deployment.

@@ -192,7 +192,7 @@ def _parse_money(raw: str) -> Optional[Decimal]:
         value = Decimal(text)
     except InvalidOperation:
         return None
-    return value
+    return value if value.is_finite() else None
 
 
 def _parse_date(raw: str) -> Optional[str]:
@@ -320,7 +320,8 @@ def ingest_csv(
         return stats
     # --- per-row validate + stage -----------------------------------------
     for idx, row in enumerate(rows, start=1):
-        mapped = {f: (row.get(schema_map[f]) or "") for f in CANONICAL_FIELDS}
+        raw_mapped = {f: (row.get(schema_map[f]) or "") for f in CANONICAL_FIELDS}
+        mapped = raw_mapped.copy()
         reason = _validate_mapped(mapped)
         if reason is not None:
             conn.execute(
@@ -328,7 +329,7 @@ def ingest_csv(
                    (location_id, period, source_row, reason, raw_json, created_at)
                    VALUES (?, ?, ?, ?, ?, ?)""",
                 (location_id, period, idx, reason,
-                 json.dumps(mapped, sort_keys=True), now),
+                 json.dumps(raw_mapped, sort_keys=True), now),
             )
             quarantined += 1
             if reason not in reasons:
