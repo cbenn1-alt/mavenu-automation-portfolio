@@ -252,7 +252,8 @@ def replay_dead_letter(
     """Re-queue a dead letter for another attempt.
 
     * Delivery-level dead letters (max_attempts_exceeded / unknown_endpoint):
-      reset that delivery to queued with attempts=0 and re-run the loop once.
+      claim a pending dead letter once, then queue its delivery with attempts=0.
+      Repeated requests or inactive deliveries are no-ops.
     * Routing-level dead letters (routing_error): re-run routing on the
       stored envelope (rules may have been fixed since).
     * Malformed-envelope dead letters: NOT replayable (no valid envelope
@@ -268,30 +269,45 @@ def replay_dead_letter(
         raise ValueError("malformed-envelope dead letters cannot be replayed")
     created = (now or utcnow()).isoformat()
     event_id = dl["event_id"]
+    if dl["delivery_id"] is not None:
+        delivery_id = dl["delivery_id"]
+        with conn:
+            claim = conn.execute(
+                """
+                UPDATE webhook_dead_letters SET replayed = 1
+                WHERE id = ? AND replayed = 0
+                  AND EXISTS (
+                      SELECT 1 FROM webhook_deliveries
+                      WHERE id = ? AND state = 'dead_lettered'
+                  )
+                """,
+                (dead_letter_id, delivery_id),
+            )
+            if claim.rowcount != 1:
+                return {"replayed": False, "delivery_id": delivery_id}
+            record_lineage(conn, event_id, "replayed",
+                           from_state=event_status(conn, event_id),
+                           actor=actor, created=created,
+                           detail={"dead_letter_id": dead_letter_id, "reason": dl["reason"]},
+                           commit=False)
+            conn.execute(
+                """
+                UPDATE webhook_deliveries
+                SET state = 'queued', attempts = 0, last_error = NULL,
+                    next_attempt_at = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (created, created, delivery_id),
+            )
+            record_lineage(conn, event_id, "queued", from_state="replayed",
+                           actor=actor, created=created,
+                           detail={"replay_of": dead_letter_id}, commit=False)
+        stats = run_delivery_loop(conn, endpoints, now=now, actor=actor)
+        return {"replayed": True, "delivery_id": delivery_id, "loop": stats}
     record_lineage(conn, event_id, "replayed",
                    from_state=event_status(conn, event_id),
                    actor=actor, created=created,
                    detail={"dead_letter_id": dead_letter_id, "reason": dl["reason"]})
-    if dl["delivery_id"] is not None:
-        conn.execute(
-            """
-            UPDATE webhook_deliveries
-            SET state = 'queued', attempts = 0, last_error = NULL,
-                next_attempt_at = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (created, created, dl["delivery_id"]),
-        )
-        conn.execute(
-            "UPDATE webhook_dead_letters SET replayed = 1 WHERE id = ?",
-            (dead_letter_id,),
-        )
-        conn.commit()
-        record_lineage(conn, event_id, "queued", from_state="replayed",
-                       actor=actor, created=created,
-                       detail={"replay_of": dead_letter_id})
-        stats = run_delivery_loop(conn, endpoints, now=now, actor=actor)
-        return {"replayed": True, "delivery_id": dl["delivery_id"], "loop": stats}
     # Routing-level: re-run routing on the stored envelope.
     from . import router as _router
     event = get_event(conn, event_id)
