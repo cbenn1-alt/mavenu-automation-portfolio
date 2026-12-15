@@ -19,6 +19,7 @@ estimate. Status vocabulary: `Implemented`, `Tested`, `Simulated`, `Demo`
 | Per-endpoint circuit breaker (closed → open → half-open → closed) | Implemented, Tested | `delivery.get_circuit`, `_circuit_allows`; open/skip/half-open-fail/half-open-recover tests; retry-storm bound test |
 | Every delivery attempt logged (append-only) | Implemented, Tested | `webhook_attempts`; `test_every_attempt_logged` (attempt_no + ok per row) |
 | Poison events dead-letter; loop never halts | Implemented, Tested | `webhooks.process_batch` per-event isolation; 8 poison shapes; **5,000-payload seeded fuzz, zero crashes** (`test_fuzz_5000_malformed_payloads_zero_crashes`) |
+| Event settles only when no destination remains queued | Tested | `test_event_settles_only_after_all_destinations_finish`; a dead destination is recorded immediately without closing the event prematurely |
 | Every event reaches a terminal state | Tested | `test_every_event_reaches_terminal_state_mixed_batch` (13 events → 4/8/1 split); fuzz terminal-state assertion |
 | Dead-letter replay (one claim per failed delivery record) | Implemented, Tested | `delivery.replay_dead_letter`; `test_replay_delivery_dead_letter_requeues`, `test_replay_malformed_dead_letter_refused`; API replay tests |
 | Transform actions never re-enter routing | Implemented | `router.apply_routes` loop guard; `test_transform_action_stores_derived_and_never_reroutes`; ARCHITECTURE.md |

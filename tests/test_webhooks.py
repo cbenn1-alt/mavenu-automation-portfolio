@@ -832,6 +832,30 @@ def test_event_with_log_only_actions_settles_delivered(conn, ok_endpoints):
     assert wh.event_status(conn, "lo1") == "delivered"
 
 
+def test_event_settles_only_after_all_destinations_finish(conn):
+    event_id = "partial-delivery"
+    _enqueue(conn, event_id, "stub:unavailable", max_attempts=1, now=T0)
+    delivery.enqueue_delivery(conn, event_id, "stub:retry", max_attempts=2, now=T0)
+    wh.record_lineage(conn, event_id, "queued", from_state="routed", actor="test")
+
+    first = delivery.run_delivery_loop(
+        conn, {"stub:unavailable": _failing_endpoints()["stub:fail"],
+               "stub:retry": _failing_endpoints()["stub:fail"]}, now=T0
+    )
+    assert first["dead_lettered"] == first["failed"] == 1
+    assert len(delivery.list_dead_letters(conn)) == 1
+    assert wh.event_status(conn, event_id) == "queued"
+    assert delivery.settle_event(conn, event_id, now=T0) is None
+
+    moment = T0 + timedelta(seconds=30)
+    result = delivery.run_delivery_loop(
+        conn, {"stub:retry": lambda d, e: {"ok": True}}, now=moment
+    )
+    assert result["delivered"] == 1
+    assert delivery.settle_event(conn, event_id, now=moment) == "dead_lettered"
+    assert [row["to_state"] for row in wh.get_lineage(conn, event_id)].count("dead_lettered") == 1
+
+
 def test_every_event_reaches_terminal_state_mixed_batch(conn, secrets, monkeypatch):
     monkeypatch.setattr(delivery, "CIRCUIT_FAILURE_THRESHOLD", 10 ** 6)
     router.create_rule(
