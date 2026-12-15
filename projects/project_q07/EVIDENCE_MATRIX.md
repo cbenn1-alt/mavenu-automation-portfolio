@@ -28,3 +28,11 @@ backs it. Anything not in this table is not claimed.
 - Production deployment, real users, real businesses, real financials.
 - Platform or employer endorsement.
 - Authenticated actor identities (actor stamps are form/API fields).
+
+
+## Finite numeric inputs
+
+Non-finite revenue, cost, or technician-day cells are quarantined with
+their field-specific reason and original mapped cells. Other rows still stage, and rollups use only
+valid decimal inputs. The synthetic core suite covers both NaN forms and
+both infinities for each field; hosted validation also exercises the API.
