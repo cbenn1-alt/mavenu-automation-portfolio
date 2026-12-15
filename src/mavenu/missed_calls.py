@@ -571,31 +571,34 @@ def sweep_sla(
         if _age_hours(call["missed_at"], now) < sla_hours:
             continue
         now_iso = now.isoformat()
-        conn.execute(
-            "UPDATE missed_calls SET escalated = 1, updated_at = ? WHERE id = ?",
-            (now_iso, call["id"]),
-        )
-        conn.execute(
-            """
-            INSERT INTO owner_notifications (call_id, message, status, created_at)
-            VALUES (?, ?, 'queued-stub', ?)
-            """,
-            (
-                call["id"],
-                f"STUB — owner notification for {call['public_id']}: "
-                f"high-urgency missed call ({call['urgency_score']}) from "
-                f"{call['caller_id_masked']} waiting > {sla_hours}h. "
-                f"No real message was sent.",
-                now_iso,
-            ),
-        )
-        conn.commit()
-        _record_call_event(
-            conn, call["id"], call["public_id"], "call.escalated", "system",
-            to_state="pending",
-            detail={"reason": "sla_breach", "sla_hours": sla_hours,
-                    "urgency_score": call["urgency_score"]},
-        )
+        with conn:
+            claimed = conn.execute(
+                """UPDATE missed_calls SET escalated = 1, updated_at = ?
+                   WHERE id = ? AND state = 'pending' AND escalated = 0""",
+                (now_iso, call["id"]),
+            )
+            if claimed.rowcount != 1:
+                continue
+            conn.execute(
+                """
+                INSERT INTO owner_notifications (call_id, message, status, created_at)
+                VALUES (?, ?, 'queued-stub', ?)
+                """,
+                (
+                    call["id"],
+                    f"STUB — owner notification for {call['public_id']}: "
+                    f"high-urgency missed call ({call['urgency_score']}) from "
+                    f"{call['caller_id_masked']} waiting > {sla_hours}h. "
+                    f"No real message was sent.",
+                    now_iso,
+                ),
+            )
+            _record_call_event(
+                conn, call["id"], call["public_id"], "call.escalated", "system",
+                to_state="pending", created=now_iso,
+                detail={"reason": "sla_breach", "sla_hours": sla_hours,
+                        "urgency_score": call["urgency_score"]},
+            )
         escalated.append(get_call(conn, call["public_id"]))
     return escalated
 
