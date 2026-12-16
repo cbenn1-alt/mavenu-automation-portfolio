@@ -81,3 +81,8 @@ The scheduler reads each customer's current controls and plan under its
 writer scope. Each newly queued step consumes one slot of the same 90-day
 cap. A customer's queue additions and their audit rows roll back together
 on failure; this is not whole-run atomicity or a claim of real delivery.
+
+The holdout numerator includes a control customer only when an in-window
+booking is explicitly labeled organic. Reactivation-labeled and out-of-window
+bookings do not add to that numerator; several organic bookings still count
+as one returning customer. The results remain synthetic.

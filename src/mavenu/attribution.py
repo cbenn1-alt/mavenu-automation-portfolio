@@ -9,7 +9,7 @@ Method: a deterministic holdout split divides scored customers into a
                      carries ``booking_source='reactivation'`` AND the
                      customer has a SENT touch dated on or before the job.
   control_returned = control customers with >= 1 booking in the window
-                     (organic return — these customers receive no touches).
+                     explicitly recorded with booking_source='organic'.
 
   lift = treated_return_rate - control_return_rate,
   with a Wald 95% confidence interval.
@@ -191,6 +191,7 @@ def attribution_report(
             FROM reactivation_jobs
             WHERE customer_id IN ({placeholders})
               AND job_date >= ? AND job_date <= ?
+              AND booking_source = 'organic'
             """,
             (*control_ids, window_start, window_end),
         ).fetchone()
