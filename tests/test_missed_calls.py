@@ -671,3 +671,37 @@ def test_call_detail_preserves_caller_transaction(conn):
     conn.rollback()
     assert mc.get_call_detail(conn, "MC-000001") is None
     assert not conn.in_transaction
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_sla_escalation_keeps_earlier_success_and_caller_ownership(conn, nested):
+    for caller in (C1, C2):
+        mc.ingest_event(conn, event("2026-10-23T07:00:00", caller), now=T0)
+    conn.execute("UPDATE missed_calls SET urgency_score = 0.85")
+    conn.commit()
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("BEGIN")
+        conn.execute("CREATE TABLE sla_caller_work (value TEXT)")
+        conn.execute("INSERT INTO sla_caller_work VALUES ('caller')")
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_second_sla_audit BEFORE INSERT ON call_events
+        WHEN NEW.event_type = 'call.escalated'
+             AND (SELECT COUNT(*) FROM owner_notifications) = 2
+        BEGIN SELECT RAISE(ABORT, 'synthetic second escalation audit failure'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic second escalation audit failure"):
+        mc.sweep_sla(conn, now=T0)
+    assert conn.in_transaction is nested
+    assert conn.execute("SELECT SUM(escalated) FROM missed_calls").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM owner_notifications").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM call_events WHERE event_type='call.escalated'").fetchone()[0] == 1
+    if nested:
+        assert conn.execute("SELECT value FROM sla_caller_work").fetchone()[0] == "caller"
+    conn.execute("DROP TRIGGER fail_second_sla_audit")
+    assert len(mc.sweep_sla(conn, now=T0)) == 1
+    assert mc.sweep_sla(conn, now=T0) == []
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
