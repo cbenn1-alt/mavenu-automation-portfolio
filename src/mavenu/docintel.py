@@ -724,129 +724,130 @@ def review_field(
                itself is rejected).
     Illegal actions raise ValueError. Returns the updated field dict."""
     moment = _now_or(now)
-    doc = conn.execute(
-        "SELECT * FROM docintel_documents WHERE doc_id = ?", (doc_id,)
-    ).fetchone()
-    if doc is None:
-        raise KeyError(f"No document with doc_id {doc_id!r}.")
-    if doc["doc_type"] not in DOC_TYPES or field_name not in field_names(doc["doc_type"]):
-        raise KeyError(f"No field {field_name!r} on document {doc_id!r}.")
-    row = conn.execute(
-        "SELECT * FROM docintel_fields WHERE document_id = ? AND field_name = ?",
-        (doc["id"], field_name),
-    ).fetchone()
-    if row is None:
-        raise KeyError(f"No field {field_name!r} on document {doc_id!r}.")
-    status = row["status"]
-    if action not in ("accept", "correct", "reject"):
-        raise ValueError(f"Unknown review action {action!r}.")
-    if action == "accept":
-        if status != "proposed":
-            raise ValueError(
-                f"Cannot accept field {field_name!r} in status {status!r}: "
-                "only a proposed (below-threshold) field can be accepted."
-            )
-        new_status, corrected, new_value, new_cents = "accepted", 0, None, row["value_cents"]
-        detail = f"accepted extracted value {row['value_text']!r}"
-    elif action == "correct":
-        if status == "accepted":
-            # Accepted fields are locked — with one exception: a field the
-            # system itself flagged as invalid (an open validation_failed
-            # exception) must be correctable, or the document could never
-            # be fixed. A high-confidence extraction can still fail a
-            # validation rule (e.g. payment_method 'crypto' at 0.95).
-            open_validation = conn.execute(
-                """
-                SELECT id FROM docintel_exceptions
-                WHERE kind = 'validation_failed' AND ref_public_id = ?
-                  AND field_name = ? AND state = 'open'
-                """,
-                (doc_id, field_name),
-            ).fetchone()
-            if not open_validation:
+    with _document_write(conn):
+        doc = conn.execute(
+            "SELECT * FROM docintel_documents WHERE doc_id = ?", (doc_id,)
+        ).fetchone()
+        if doc is None:
+            raise KeyError(f"No document with doc_id {doc_id!r}.")
+        if doc["doc_type"] not in DOC_TYPES or field_name not in field_names(doc["doc_type"]):
+            raise KeyError(f"No field {field_name!r} on document {doc_id!r}.")
+        row = conn.execute(
+            "SELECT * FROM docintel_fields WHERE document_id = ? AND field_name = ?",
+            (doc["id"], field_name),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"No field {field_name!r} on document {doc_id!r}.")
+        status = row["status"]
+        if action not in ("accept", "correct", "reject"):
+            raise ValueError(f"Unknown review action {action!r}.")
+        if action == "accept":
+            if status != "proposed":
                 raise ValueError(
-                    f"Cannot correct field {field_name!r} in status 'accepted': "
-                    "accepted fields are locked unless an open "
-                    "validation_failed exception flags the value."
+                    f"Cannot accept field {field_name!r} in status {status!r}: "
+                    "only a proposed (below-threshold) field can be accepted."
                 )
-        elif status not in ("proposed", "missing", "rejected"):
-            raise ValueError(
-                f"Cannot correct field {field_name!r} in status {status!r}."
-            )
-        try:
-            new_value, new_cents = validate_corrected_value(
-                doc["doc_type"], field_name, corrected_value
-            )
-        except ValueError as exc:
-            raise ValueError(f"Corrected value rejected: {exc}") from exc
-        new_status, corrected = "accepted", 1
-        detail = f"corrected to {new_value!r}"
-    else:  # reject
-        if status != "proposed":
-            raise ValueError(
-                f"Cannot reject field {field_name!r} in status {status!r}: "
-                "only a proposed (below-threshold) field can be rejected."
-            )
-        # Keep the extracted value on the row (provenance); the rejected
-        # status is what excludes it from totals.
-        new_status, corrected, new_value, new_cents = "rejected", 0, None, row["value_cents"]
-        detail = f"rejected extracted value {row['value_text']!r}"
-    conn.execute(
-        """
-        UPDATE docintel_fields
-        SET status = ?, corrected = ?, corrected_value_text = ?,
-            value_cents = ?, actor = ?, updated_at = ?
-        WHERE id = ?
-        """,
-        (new_status, corrected, new_value, new_cents, actor,
-         moment.isoformat(timespec="seconds"), row["id"]),
-    )
-    if action == "correct":
-        # The corrected value becomes the field's value.
+            new_status, corrected, new_value, new_cents = "accepted", 0, None, row["value_cents"]
+            detail = f"accepted extracted value {row['value_text']!r}"
+        elif action == "correct":
+            if status == "accepted":
+                # Accepted fields are locked — with one exception: a field the
+                # system itself flagged as invalid (an open validation_failed
+                # exception) must be correctable, or the document could never
+                # be fixed. A high-confidence extraction can still fail a
+                # validation rule (e.g. payment_method 'crypto' at 0.95).
+                open_validation = conn.execute(
+                    """
+                    SELECT id FROM docintel_exceptions
+                    WHERE kind = 'validation_failed' AND ref_public_id = ?
+                      AND field_name = ? AND state = 'open'
+                    """,
+                    (doc_id, field_name),
+                ).fetchone()
+                if not open_validation:
+                    raise ValueError(
+                        f"Cannot correct field {field_name!r} in status 'accepted': "
+                        "accepted fields are locked unless an open "
+                        "validation_failed exception flags the value."
+                    )
+            elif status not in ("proposed", "missing", "rejected"):
+                raise ValueError(
+                    f"Cannot correct field {field_name!r} in status {status!r}."
+                )
+            try:
+                new_value, new_cents = validate_corrected_value(
+                    doc["doc_type"], field_name, corrected_value
+                )
+            except ValueError as exc:
+                raise ValueError(f"Corrected value rejected: {exc}") from exc
+            new_status, corrected = "accepted", 1
+            detail = f"corrected to {new_value!r}"
+        else:  # reject
+            if status != "proposed":
+                raise ValueError(
+                    f"Cannot reject field {field_name!r} in status {status!r}: "
+                    "only a proposed (below-threshold) field can be rejected."
+                )
+            # Keep the extracted value on the row (provenance); the rejected
+            # status is what excludes it from totals.
+            new_status, corrected, new_value, new_cents = "rejected", 0, None, row["value_cents"]
+            detail = f"rejected extracted value {row['value_text']!r}"
         conn.execute(
-            "UPDATE docintel_fields SET value_text = ? WHERE id = ?",
-            (new_value, row["id"]),
+            """
+            UPDATE docintel_fields
+            SET status = ?, corrected = ?, corrected_value_text = ?,
+                value_cents = ?, actor = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (new_status, corrected, new_value, new_cents, actor,
+             moment.isoformat(timespec="seconds"), row["id"]),
         )
-    conn.execute(
-        """
-        INSERT INTO docintel_field_events
-            (field_id, document_id, field_name, action, from_status,
-             to_status, actor, detail, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (row["id"], doc["id"], field_name, action, status, new_status,
-         actor, detail, moment.isoformat(timespec="seconds")),
-    )
-    # A corrected/accepted field may resolve the document's open
-    # low_confidence / missing_field exception for that field, and may
-    # make a validation rule pass again (e.g. correcting payment_method
-    # from 'crypto' to 'card' clears the payment_method_known failure).
-    if action in ("accept", "correct"):
-        for kind in ("low_confidence", "missing_field"):
-            exc = conn.execute(
-                """
-                SELECT id FROM docintel_exceptions
-                WHERE kind = ? AND ref_public_id = ? AND field_name = ?
-                  AND state = 'open'
-                """,
-                (kind, doc_id, field_name),
-            ).fetchone()
-            if exc:
-                _resolve_exception(
-                    conn, exc["id"], actor=actor,
-                    detail=f"field {field_name!r} {action}ed by {actor}", moment=moment,
-                )
-        _resolve_stale_validation_exceptions(conn, doc, actor, moment)
-    new_state = _recompute_doc_state(conn, doc, actor, moment)
-    conn.commit()
+        if action == "correct":
+            # The corrected value becomes the field's value.
+            conn.execute(
+                "UPDATE docintel_fields SET value_text = ? WHERE id = ?",
+                (new_value, row["id"]),
+            )
+        conn.execute(
+            """
+            INSERT INTO docintel_field_events
+                (field_id, document_id, field_name, action, from_status,
+                 to_status, actor, detail, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (row["id"], doc["id"], field_name, action, status, new_status,
+             actor, detail, moment.isoformat(timespec="seconds")),
+        )
+        # A corrected/accepted field may resolve the document's open
+        # low_confidence / missing_field exception for that field, and may
+        # make a validation rule pass again (e.g. correcting payment_method
+        # from 'crypto' to 'card' clears the payment_method_known failure).
+        if action in ("accept", "correct"):
+            for kind in ("low_confidence", "missing_field"):
+                exc = conn.execute(
+                    """
+                    SELECT id FROM docintel_exceptions
+                    WHERE kind = ? AND ref_public_id = ? AND field_name = ?
+                      AND state = 'open'
+                    """,
+                    (kind, doc_id, field_name),
+                ).fetchone()
+                if exc:
+                    _resolve_exception(
+                        conn, exc["id"], actor=actor,
+                        detail=f"field {field_name!r} {action}ed by {actor}", moment=moment,
+                    )
+            _resolve_stale_validation_exceptions(conn, doc, actor, moment)
+        new_state = _recompute_doc_state(conn, doc, actor, moment)
+        updated = conn.execute(
+            "SELECT * FROM docintel_fields WHERE id = ?", (row["id"],)
+        ).fetchone()
+        result = _field_dict(updated)
     _log(actor, "docintel.field_review", {
         "doc_id": doc_id, "field": field_name, "action": action,
         "from_status": status, "to_status": new_status, "doc_state": new_state,
     })
-    updated = conn.execute(
-        "SELECT * FROM docintel_fields WHERE id = ?", (row["id"],)
-    ).fetchone()
-    return _field_dict(updated)
+    return result
 
 
 def _resolve_stale_validation_exceptions(
@@ -1097,31 +1098,31 @@ def transition_exception(
     """Move an exception through the state machine. Illegal moves raise
     InvalidTransition. The transition is actor-stamped in the audit trail."""
     moment = _now_or(now)
-    row = conn.execute(
-        "SELECT * FROM docintel_exceptions WHERE id = ?", (exception_id,)
-    ).fetchone()
-    if row is None:
-        raise KeyError(f"No exception with id {exception_id}.")
-    EXCEPTION_WORKFLOW.check(row["state"], to_state)
-    conn.execute(
-        "UPDATE docintel_exceptions SET state = ?, actor = ?, updated_at = ? WHERE id = ?",
-        (to_state, actor, moment.isoformat(timespec="seconds"), exception_id),
-    )
-    _log_exception_event(conn, exception_id, row["state"], to_state, actor, detail, moment)
-    # Resolving a validation_failed exception may complete the document:
-    # re-check whether its document can now become accepted.
-    if row["kind"] == "validation_failed" and to_state in ("resolved", "written_off"):
-        doc = conn.execute(
-            "SELECT * FROM docintel_documents WHERE doc_id = ?",
-            (row["ref_public_id"],),
+    with _document_write(conn):
+        row = conn.execute(
+            "SELECT * FROM docintel_exceptions WHERE id = ?", (exception_id,)
         ).fetchone()
-        if doc is not None:
-            _recompute_doc_state(conn, doc, actor, moment)
-    conn.commit()
-    updated = conn.execute(
-        "SELECT * FROM docintel_exceptions WHERE id = ?", (exception_id,)
-    ).fetchone()
-    return _exception_dict(updated)
+        if row is None:
+            raise KeyError(f"No exception with id {exception_id}.")
+        EXCEPTION_WORKFLOW.check(row["state"], to_state)
+        conn.execute(
+            "UPDATE docintel_exceptions SET state = ?, actor = ?, updated_at = ? WHERE id = ?",
+            (to_state, actor, moment.isoformat(timespec="seconds"), exception_id),
+        )
+        _log_exception_event(conn, exception_id, row["state"], to_state, actor, detail, moment)
+        # Resolving a validation_failed exception may complete the document:
+        # re-check whether its document can now become accepted.
+        if row["kind"] == "validation_failed" and to_state in ("resolved", "written_off"):
+            doc = conn.execute(
+                "SELECT * FROM docintel_documents WHERE doc_id = ?",
+                (row["ref_public_id"],),
+            ).fetchone()
+            if doc is not None:
+                _recompute_doc_state(conn, doc, actor, moment)
+        updated = conn.execute(
+            "SELECT * FROM docintel_exceptions WHERE id = ?", (exception_id,)
+        ).fetchone()
+        return _exception_dict(updated)
 
 
 def _exception_dict(row: sqlite3.Row) -> dict:
