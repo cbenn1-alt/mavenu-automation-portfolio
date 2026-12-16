@@ -14,7 +14,10 @@ call records** — no telephony integration.
   after normalization). Optional: `ring_count` (0–60), `duration_seconds`
   (0–7200), `transcript` (string, capped at 2000 chars).
 - FR-1.3 Validation failures reject the event/row with field-level errors;
-  a bad row never aborts a CSV batch.
+  a bad row never aborts a CSV batch. CSV record errors use physical start
+  lines; surplus cells reject only that record and omitted trailing optional
+  cells remain valid. A header with blank or duplicate names is a header error
+  and imports no rows. This does not change parser-level framing behavior.
 - FR-1.4 Duplicate events (same caller + same timestamp) are detected via a
   natural dedup key; the second ingest returns the original record without
   creating a new row and logs a `call.duplicate_received` event.

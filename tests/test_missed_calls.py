@@ -544,3 +544,32 @@ def test_failed_intake_does_not_erase_expired_key(conn):
     second = mc.ingest_with_idempotency(conn, next_request, idempotency_key="expired", now=T0)
     assert not second["replayed"]
     assert second["body"]["call_id"] != first["body"]["call_id"]
+
+
+@pytest.mark.parametrize("header", ["timestamp,caller_id,caller_id", "timestamp,caller_id, "])
+def test_csv_rejects_ambiguous_header_without_importing_rows(conn, header):
+    before = list(conn.iterdump())
+    result = mc.ingest_csv(conn, header + f"\n2026-10-23T10:00:00,{C1},{C2}\n", now=T0)
+    assert (result["accepted"], result["duplicates"], result["rejected"]) == (0, 0, 1)
+    assert result["errors"][0]["row"] == 1
+    assert "header" in result["errors"][0]["fields"]
+    assert list(conn.iterdump()) == before
+
+
+@pytest.mark.parametrize("keyed", [False, True])
+def test_csv_skips_surplus_cells_and_reports_physical_start_lines(conn, keyed):
+    raw = (
+        "timestamp,caller_id,transcript\r\n"
+        f'2026-10-23T10:00:00,{C1},"water, leak\r\nplease help"\r\n'
+        "\r\n"
+        f"2026-10-23T11:00:00,{C2},extra,cell\r\n"
+        f"invalid,{C2}\r\n"
+        f"2026-10-23T11:00:00,{C2}\r\n"
+    )
+    result = (mc.ingest_with_idempotency(
+        conn, raw, idempotency_key="csv-shape", is_csv=True, now=T0,
+    )["body"] if keyed else mc.ingest_csv(conn, raw, now=T0))
+    assert (result["accepted"], result["duplicates"], result["rejected"]) == (2, 0, 2)
+    assert [row["row"] for row in result["errors"]] == [5, 6]
+    assert [set(row["fields"]) for row in result["errors"]] == [{"columns"}, {"timestamp"}]
+    assert mc.get_call(conn, result["first_public_id"])["transcript"] == "water, leak\r\nplease help"
