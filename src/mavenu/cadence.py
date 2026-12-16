@@ -392,7 +392,7 @@ def flush_outbox(
     *,
     now: Optional[datetime] = None,
 ) -> list[dict]:
-    """Hand every queued outbox row to the adapter and log the outcome.
+    """Flush eligible queued rows; suppress rows blocked by current stop rules.
 
     Save the send log and outbox status together per row. The shipped
     adapter is a synthetic bookkeeping stub: it sends nothing. This local
@@ -402,27 +402,51 @@ def flush_outbox(
     now_iso = _now_or(now).isoformat()
     flushed = []
     for candidate in outbox(conn, status="queued"):
+        suppression_event = None
         with _estimate_write(conn):
             row = conn.execute(
-                "SELECT * FROM estimate_outbox WHERE id = ? AND status = 'queued'",
+                """
+                SELECT o.*, e.public_id, e.state, e.unsubscribed
+                FROM estimate_outbox o JOIN estimates e ON e.id = o.estimate_id
+                WHERE o.id = ? AND o.status = 'queued'
+                """,
                 (candidate["id"],),
             ).fetchone()
             if row is None:
                 continue
-            result = adapter.send(row["recipient_label"], row["subject"], row["body"])
-            status = str(result.get("status", "unknown"))
-            conn.execute(
-                "UPDATE estimate_outbox SET status = 'sent', sent_at = ? WHERE id = ?",
-                (now_iso, row["id"]),
-            )
-            conn.execute(
-                """
-                INSERT INTO send_log (outbox_id, adapter, status, detail, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (row["id"], adapter.name, status,
-                 json.dumps(result, sort_keys=True, default=str), now_iso),
-            )
-        flushed.append({"outbox_id": row["id"], "adapter": adapter.name,
-                        "status": status})
+            if row["unsubscribed"] or row["state"] not in OPEN_ESTIMATE_STATES:
+                conn.execute(
+                    "UPDATE estimate_outbox SET status = 'failed' WHERE id = ?",
+                    (row["id"],),
+                )
+                event_type = "estimate.followup_suppressed"
+                reason = "unsubscribed" if row["unsubscribed"] else "estimate_not_open"
+                detail = {"outbox_id": row["id"], "reason": reason, "state": row["state"]}
+                event_id = _insert_estimate_event(
+                    conn, row["estimate_id"], event_type, "system", None, None, detail, now_iso,
+                )
+                suppression_event = (
+                    event_id, row["estimate_id"], row["public_id"], event_type,
+                    "system", None, None, detail, now_iso,
+                )
+            else:
+                result = adapter.send(row["recipient_label"], row["subject"], row["body"])
+                status = str(result.get("status", "unknown"))
+                conn.execute(
+                    "UPDATE estimate_outbox SET status = 'sent', sent_at = ? WHERE id = ?",
+                    (now_iso, row["id"]),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO send_log (outbox_id, adapter, status, detail, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (row["id"], adapter.name, status,
+                     json.dumps(result, sort_keys=True, default=str), now_iso),
+                )
+        if suppression_event is not None:
+            _log_estimate_event(*suppression_event)
+        else:
+            flushed.append({"outbox_id": row["id"], "adapter": adapter.name,
+                            "status": status})
     return flushed
