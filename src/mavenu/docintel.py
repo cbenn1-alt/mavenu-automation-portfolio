@@ -162,37 +162,37 @@ def _ingest_items(
         "errors": [],
         "batch": batch,
     }
-    seen_in_batch: dict[str, int] = {}
-    for lineno, item in enumerate(items, start=1):
-        doc_id, s1 = sanitize_cell(item.get("doc_id"))
-        doc_type, s2 = sanitize_cell(item.get("doc_type"))
-        text = item.get("text")
-        text = "" if text is None else str(text)
-        result["sanitized"] += sum(1 for s in (s1, s2) if s)
-        errors = _validate_doc_meta(doc_id, doc_type, text)
-        if errors:
-            result["errors"].append({"row": lineno, **errors})
-            continue
-        if doc_id in seen_in_batch:
-            # Same doc_id twice in one batch: probable double-ingest.
-            # Skip the row, raise a visible exception.
-            _raise_duplicate_exception(
-                conn, doc_id, seen_in_batch[doc_id], lineno, batch, moment, actor=actor
+    with _document_write(conn):
+        seen_in_batch: dict[str, int] = {}
+        for lineno, item in enumerate(items, start=1):
+            doc_id, s1 = sanitize_cell(item.get("doc_id"))
+            doc_type, s2 = sanitize_cell(item.get("doc_type"))
+            text = item.get("text")
+            text = "" if text is None else str(text)
+            result["sanitized"] += sum(1 for s in (s1, s2) if s)
+            errors = _validate_doc_meta(doc_id, doc_type, text)
+            if errors:
+                result["errors"].append({"row": lineno, **errors})
+                continue
+            if doc_id in seen_in_batch:
+                # Same doc_id twice in one batch: probable double-ingest.
+                # Skip the row, raise a visible exception.
+                _raise_duplicate_exception(
+                    conn, doc_id, seen_in_batch[doc_id], lineno, batch, moment, actor=actor
+                )
+                continue
+            existing = conn.execute(
+                "SELECT id FROM docintel_documents WHERE doc_id = ?", (doc_id,)
+            ).fetchone()
+            if existing:
+                result["skipped_idempotent"] += 1
+                continue
+            row_id = _insert_document(
+                conn, doc_id, doc_type, source_format, text, batch, moment, actor
             )
-            continue
-        existing = conn.execute(
-            "SELECT id FROM docintel_documents WHERE doc_id = ?", (doc_id,)
-        ).fetchone()
-        if existing:
-            result["skipped_idempotent"] += 1
-            continue
-        row_id = _insert_document(
-            conn, doc_id, doc_type, source_format, text, batch, moment, actor
-        )
-        seen_in_batch[doc_id] = row_id
-        result["inserted"] += 1
-    conn.commit()
-    _record_run(conn, kind, result, actor, moment)
+            seen_in_batch[doc_id] = row_id
+            result["inserted"] += 1
+        _insert_run(conn, kind, result, actor, moment)
     _log(actor, f"docintel.{kind}", {
         "batch": batch, "inserted": result["inserted"],
         "skipped": result["skipped_idempotent"],
@@ -219,7 +219,8 @@ def ingest_json(
             "errors": [{"row": 0, "fatal": f"Invalid JSON: {exc}"}],
             "batch": _batch_label(moment),
         }
-        _record_run(conn, "ingest_json", result, actor, moment)
+        with _document_write(conn):
+            _insert_run(conn, "ingest_json", result, actor, moment)
         return result
     if not isinstance(parsed, list):
         result = {
@@ -228,7 +229,8 @@ def ingest_json(
             "errors": [{"row": 0, "fatal": "JSON must be an array of documents."}],
             "batch": _batch_label(moment),
         }
-        _record_run(conn, "ingest_json", result, actor, moment)
+        with _document_write(conn):
+            _insert_run(conn, "ingest_json", result, actor, moment)
         return result
     return _ingest_items(conn, parsed, "json", actor=actor, now=moment)
 
@@ -251,7 +253,8 @@ def ingest_csv(
             "errors": [{"row": 0, "fatal": "CSV must have a header row."}],
             "batch": _batch_label(moment),
         }
-        _record_run(conn, "ingest_csv", result, actor, moment)
+        with _document_write(conn):
+            _insert_run(conn, "ingest_csv", result, actor, moment)
         return result
     missing = [c for c in ("doc_id", "doc_type", "text") if c not in reader.fieldnames]
     if missing:
@@ -261,7 +264,8 @@ def ingest_csv(
             "errors": [{"row": 0, "fatal": f"Missing required columns: {', '.join(missing)}."}],
             "batch": _batch_label(moment),
         }
-        _record_run(conn, "ingest_csv", result, actor, moment)
+        with _document_write(conn):
+            _insert_run(conn, "ingest_csv", result, actor, moment)
         return result
     return _ingest_items(conn, list(reader), "csv", actor=actor, now=moment)
 
@@ -555,7 +559,8 @@ def extract_all(
         stats["documents"] += 1
         stats[report["state"]] += 1
         stats["exceptions_raised"] += report["exceptions_raised"]
-    _record_run(conn, "extract", stats, actor, moment)
+    with _document_write(conn):
+        _insert_run(conn, "extract", stats, actor, moment)
     return stats
 
 
@@ -1294,7 +1299,7 @@ def review_backlog(conn: sqlite3.Connection) -> list[dict]:
 # Run log + structured stdout logging
 # ---------------------------------------------------------------------------
 
-def _record_run(
+def _insert_run(
     conn: sqlite3.Connection,
     kind: str,
     stats: Mapping[str, Any],
@@ -1310,7 +1315,6 @@ def _record_run(
         (kind, json.dumps(serializable, sort_keys=True), actor,
          moment.isoformat(timespec="seconds")),
     )
-    conn.commit()
 
 
 def _log(actor: str, event: str, detail: Mapping[str, Any]) -> None:
