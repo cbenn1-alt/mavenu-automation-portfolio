@@ -429,8 +429,31 @@ def ingest_csv(
     stats = {"ingested": 0, "duplicates": 0, "skipped": 0, "errors": []}
     if not csv_text or not csv_text.strip():
         raise ReviewError("CSV text is empty.")
-    reader = csv.DictReader(io.StringIO(csv_text))
-    for lineno, row in enumerate(reader, start=2):
+    reader = csv.reader(io.StringIO(csv_text, newline=""), strict=True)
+    records = []
+    try:
+        header = next(reader, [])
+        while True:
+            lineno = reader.line_num + 1
+            row = next(reader, None)
+            if row is None:
+                break
+            if row:
+                records.append((lineno, row))
+    except csv.Error as exc:
+        raise ReviewError(f"Malformed review CSV near line {reader.line_num}.") from exc
+    if (not header or any(not key.strip() for key in header)
+            or len(header) != len(set(header))):
+        raise ReviewError("Review CSV headers must be nonblank and unique.")
+    if not {"external_id", "body", "reviewed_at"} <= set(header):
+        raise ReviewError("Review CSV requires external_id, body, and reviewed_at headers.")
+
+    for lineno, cells in records:
+        if len(cells) != len(header):
+            stats["skipped"] += 1
+            stats["errors"].append({"row": lineno, "error": "Row width does not match headers."})
+            continue
+        row = dict(zip(header, cells))
         raw = {"source": source}
         for key in ("external_id", "stars", "title", "body", "reviewed_at", "author"):
             raw[key] = (row.get(key) or "").strip()
