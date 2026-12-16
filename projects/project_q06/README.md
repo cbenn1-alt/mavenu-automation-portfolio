@@ -25,7 +25,7 @@ comparison), scored by a transparent weighted formula, and sorted into
 **match / review / no-match** bands. Match-band pairs get merge
 *proposals* — a named human confirms or rejects each one. Every confirmed
 merge stores full pre-merge images of both records with per-field
-provenance, and any merge can be reversed exactly.
+provenance, and merges can be reversed exactly after later dependent merges are undone.
 
 ## Implemented capabilities
 
@@ -51,8 +51,9 @@ provenance, and any merge can be reversed exactly.
   `confirm_merge` requires a non-blank, non-`"system"` human actor;
   per-field winning values with provenance (which record each value came
   from and why); full pre-merge row images of winner and loser;
-  `reverse_merge` restores both rows exactly; append-only `er_events`
-  audit trail
+  `reverse_merge` restores both rows exactly. If a later confirmed merge
+  touched either record, reverse that merge first. Unrelated later merges
+  do not block reversal. The `er_events` audit trail is append-only.
 - **Measured**: recall 1.000 (20/20 planted duplicates at threshold 0.85),
   precision 1.000 (20/20 match-band pairs are true duplicates) —
   reported honestly from the fixture run; block coverage 1.000;

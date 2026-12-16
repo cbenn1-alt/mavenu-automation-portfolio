@@ -1053,7 +1053,8 @@ def reverse_merge(
     The loser row is restored byte-for-byte as stored (status back to
     'active', merged_into cleared); the winner row is restored to its
     pre-merge image. The proposal moves to 'reversed' and the audit row is
-    stamped — the audit trail itself is never deleted.
+    stamped — the audit trail itself is never deleted. Later still-confirmed
+    merges touching either record must be reversed first.
     """
     moment = _now_or(now)
     actor = _require_human_actor(actor)
@@ -1078,6 +1079,22 @@ def reverse_merge(
         ).fetchone()
         if audit is None:
             raise MergeError(f"proposal {proposal_id} has no reversible audit row")
+
+        # Audit IDs follow durable confirmation order, even when timestamps tie.
+        contacts = (audit["winner_id"], audit["loser_id"])
+        dependent = conn.execute(
+            """
+            SELECT proposal_id FROM er_merge_audit
+            WHERE id > ? AND reversed_at IS NULL
+              AND (winner_id IN (?, ?) OR loser_id IN (?, ?))
+            ORDER BY id DESC LIMIT 1
+            """,
+            (audit["id"], *contacts, *contacts),
+        ).fetchone()
+        if dependent is not None:
+            raise MergeError(
+                f"reverse later merge {dependent['proposal_id']} before proposal {proposal_id}"
+            )
 
         winner_pre: dict[str, Any] = json.loads(audit["winner_pre_image_json"])
         loser_pre: dict[str, Any] = json.loads(audit["loser_pre_image_json"])
