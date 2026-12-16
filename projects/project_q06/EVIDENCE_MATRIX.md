@@ -79,3 +79,10 @@ An import resolves its source by the unique label, even after unrelated
 inserts on the same connection. A repeated file adds zero contacts; an
 extended file preserves attribution and audit linkage for its new row. This
 does not rewrite historical rows or change the existing source-row policy.
+
+## Contact import audit integrity
+
+Input validation errors remain per-row feedback. A database or audit error
+rolls back the entire import, including source, contacts, audit, and run
+record, without committing or discarding work owned by the caller. A later
+retry can ingest the same source normally.
