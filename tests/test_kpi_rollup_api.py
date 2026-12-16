@@ -275,3 +275,26 @@ def test_invalid_reporting_period_does_not_write_kpi_state(api_seed, period):
         assert list(conn.iterdump()) == before
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("extra_header,extra_value", [
+    ("rev_usd", "1.00"), ("unused,unused", "old,new"),
+])
+def test_duplicate_header_is_rejected_without_writing(
+    api_seed, extra_header, extra_value,
+):
+    csv_text = (
+        f"ticket_id,date,rev_usd,cost_usd,callback_flag,tech_days,{extra_header}\n"
+        f"T-100,2026-09-03,450.00,180.00,N,1.0,{extra_value}\n"
+    )
+    conn = api_seed._conn()
+    try:
+        before = list(conn.iterdump())
+        status, _, body = post_json(api_seed, "/api/kpi/upload", {
+            "location_code": "north", "period": PERIOD, "csv": csv_text,
+        })
+        assert status == 422, body
+        assert "duplicate" in json.loads(body)["error"]["message"].lower()
+        assert list(conn.iterdump()) == before
+    finally:
+        conn.close()

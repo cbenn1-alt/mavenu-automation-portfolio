@@ -37,6 +37,7 @@ import io
 import json
 import re
 import sqlite3
+from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Callable, Optional
@@ -238,6 +239,14 @@ def ingest_csv(
     period = _reporting_period(period)
     location_id, map_id, schema_map, schema_version = get_schema_map(
         conn, location_code)
+    reader = csv.DictReader(io.StringIO(csv_text or ""))
+    headers = reader.fieldnames or []
+    if not headers:
+        raise KpiPipelineError("CSV has no header row")
+    duplicates = sorted(name for name, count in Counter(headers).items() if count > 1)
+    if duplicates:
+        names = ", ".join(repr(name) for name in duplicates)
+        raise KpiPipelineError(f"CSV has duplicate column headings: {names}")
     label = (label or "").strip()
     if not label:
         label = "csv:" + hashlib.sha256(
@@ -260,10 +269,6 @@ def ingest_csv(
         (location_id, period, label, actor, now),
     )
     ingest_id = cur.lastrowid
-    reader = csv.DictReader(io.StringIO(csv_text or ""))
-    headers = reader.fieldnames or []
-    if not headers:
-        raise KpiPipelineError("CSV has no header row")
     mapped_columns = set(schema_map.values())
 
     alerts = 0

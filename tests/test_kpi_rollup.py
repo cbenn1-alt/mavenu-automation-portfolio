@@ -622,3 +622,11 @@ def test_surplus_csv_cells_retained_when_mapped_header_is_missing(seeded):
     entry, = kp.list_quarantine(seeded, period=PERIOD)
     assert entry["reason"] == "missing_mapped_column:tech_days"
     assert json.loads(entry["raw_json"])["extra_cells"] == ["unheaded"]
+
+
+def test_missing_header_does_not_create_ingest_before_raising(seeded):
+    before = list(seeded.iterdump())
+    with pytest.raises(kp.KpiPipelineError, match="no header"):
+        kp.ingest_csv(seeded, "north", PERIOD, "")
+    assert list(seeded.iterdump()) == before
+    assert not seeded.in_transaction
