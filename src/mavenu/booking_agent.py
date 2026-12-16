@@ -668,12 +668,12 @@ def set_handoff_status(
     """Claim or resolve a handoff (human queue workflow)."""
     if status not in ("open", "claimed", "resolved"):
         raise ValueError(f"bad handoff status {status!r}")
-    cur = conn.execute(
-        "UPDATE booking_handoffs SET status = ? WHERE id = ?", (status, handoff_id)
-    )
-    if cur.rowcount == 0:
-        raise KeyError(f"unknown handoff {handoff_id}")
-    conn.commit()
+    with _booking_scope(conn):
+        cur = conn.execute(
+            "UPDATE booking_handoffs SET status = ? WHERE id = ?", (status, handoff_id)
+        )
+        if cur.rowcount == 0:
+            raise KeyError(f"unknown handoff {handoff_id}")
 
 
 def list_bookings(conn: sqlite3.Connection) -> list[dict[str, Any]]:

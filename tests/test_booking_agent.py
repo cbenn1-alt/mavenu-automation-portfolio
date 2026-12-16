@@ -825,3 +825,25 @@ def test_migration_006_down_step_rolls_back_for_real(conn):
     tables = [r["name"] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'booking_%'")]
     assert len(tables) == 5
+
+
+def test_handoff_status_preserves_caller_work_on_success_and_missing_id(conn):
+    run_script(conn, ["???"])
+    handoff_id = ba.handoff_queue(conn)[0]["id"]
+    original = list(conn.iterdump())
+
+    conn.execute("BEGIN")
+    conn.execute("CREATE TABLE handoff_caller_work (value TEXT)")
+    conn.execute("INSERT INTO handoff_caller_work VALUES ('caller')")
+    with pytest.raises(KeyError):
+        ba.set_handoff_status(conn, 999999, "claimed")
+    assert ba.handoff_queue(conn)[0]["id"] == handoff_id
+    assert conn.in_transaction
+
+    ba.set_handoff_status(conn, handoff_id, "claimed")
+    assert ba.handoff_queue(conn, status="claimed")[0]["id"] == handoff_id
+    assert conn.in_transaction
+    assert conn.execute("SELECT value FROM handoff_caller_work").fetchone()[0] == "caller"
+    conn.rollback()
+    assert list(conn.iterdump()) == original
+    assert ba.handoff_queue(conn)[0]["id"] == handoff_id
