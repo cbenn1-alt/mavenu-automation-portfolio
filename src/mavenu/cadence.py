@@ -37,7 +37,10 @@ from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Protocol
 
 from . import templates as template_service
-from .estimates import _age_days, _parse_ts, _record_estimate_event, get_estimate_by_id, template_context
+from .estimates import (
+    _age_days, _estimate_write, _insert_estimate_event, _log_estimate_event,
+    _parse_ts, _record_estimate_event, get_estimate_by_id, template_context,
+)
 from .validation import ValidationError
 from .workflow import ESTIMATE_WORKFLOW, InvalidTransition, OPEN_ESTIMATE_STATES
 
@@ -200,104 +203,82 @@ def run_cadence(
     queued: list[dict] = []
     skipped: list[dict] = []
 
-    for estimate in _open_estimates(conn):
-        age_days = _age_days(estimate["sent_at"], now)
+    for candidate in _open_estimates(conn):
         for rule in rules:
-            if age_days < rule["days_after_sent"]:
-                continue  # not due yet
-            if _step_already_queued(conn, estimate["id"], rule["step_index"]):
-                continue  # replay-safe: already queued for this step
-            try:
-                rendered = template_service.render_template(
-                    conn, rule["template_name"], template_context(estimate)
-                )
-            except template_service.TemplateRenderError as exc:
-                # Fail closed: record the skip, never queue a broken message.
-                skipped.append(
-                    {"public_id": estimate["public_id"],
-                     "step_index": rule["step_index"],
-                     "reason": str(exc)}
-                )
-                _record_estimate_event(
-                    conn, estimate["id"], estimate["public_id"],
-                    "estimate.followup_skipped", actor,
-                    detail={"step_index": rule["step_index"],
-                            "template_name": rule["template_name"],
-                            "reason": str(exc)},
-                    created=now_iso,
-                )
+            if _age_days(candidate["sent_at"], now) < rule["days_after_sent"]:
                 continue
-            key = _outbox_key(estimate["id"], rule["step_index"])
-            cur = conn.execute(
-                """
-                INSERT INTO estimate_outbox
-                    (idempotency_key, estimate_id, template_name, template_version,
-                     step_index, scheduled_for, status, recipient_label,
-                     subject, body, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)
-                ON CONFLICT(idempotency_key) DO NOTHING
-                """,
-                (
-                    key, estimate["id"], rendered["name"], rendered["version"],
-                    rule["step_index"], now_iso,
-                    f"synthetic-customer:{estimate['public_id']}",
-                    rendered["subject"], rendered["body"], now_iso,
-                ),
-            )
-            if cur.rowcount == 0:
-                # Lost a race with a concurrent scheduler (single-process
-                # demo: effectively unreachable, but the guard is real).
+            with _estimate_write(conn):
+                outcome = _schedule_step(conn, candidate["id"], rule, now, now_iso, actor)
+            if outcome is None:
                 continue
-            if estimate["state"] != "followed_up":
-                conn.execute(
-                    """
-                    UPDATE estimates
-                    SET state = 'followed_up', followup_count = followup_count + 1,
-                        last_followup_at = ?, updated_at = ?
-                    WHERE id = ?
-                    """,
-                    (now_iso, now_iso, estimate["id"]),
-                )
-                _record_estimate_event(
-                    conn, estimate["id"], estimate["public_id"],
-                    "estimate.followup_queued", actor,
-                    from_state=estimate["state"], to_state="followed_up",
-                    detail={"step_index": rule["step_index"],
-                            "template_name": rule["template_name"],
-                            "template_version": rendered["version"],
-                            "outbox_id": cur.lastrowid,
-                            "idempotency_key": key},
-                    created=now_iso,
-                )
-            else:
-                conn.execute(
-                    """
-                    UPDATE estimates
-                    SET followup_count = followup_count + 1,
-                        last_followup_at = ?, updated_at = ?
-                    WHERE id = ?
-                    """,
-                    (now_iso, now_iso, estimate["id"]),
-                )
-                _record_estimate_event(
-                    conn, estimate["id"], estimate["public_id"],
-                    "estimate.followup_queued", actor,
-                    from_state="followed_up", to_state="followed_up",
-                    detail={"step_index": rule["step_index"],
-                            "template_name": rule["template_name"],
-                            "template_version": rendered["version"],
-                            "outbox_id": cur.lastrowid,
-                            "idempotency_key": key},
-                    created=now_iso,
-                )
-            conn.commit()
-            estimate = get_estimate_by_id(conn, estimate["id"])
-            queued.append(
-                {"public_id": estimate["public_id"],
-                 "step_index": rule["step_index"],
-                 "outbox_id": cur.lastrowid}
-            )
+            status, result, event = outcome
+            (queued if status == "queued" else skipped).append(result)
+            _log_estimate_event(*event)
     return {"queued": queued, "skipped": skipped}
+
+
+def _schedule_step(conn, estimate_id, rule, now, now_iso, actor):
+    estimate = get_estimate_by_id(conn, estimate_id)
+    if (
+        estimate is None
+        or estimate["state"] not in OPEN_ESTIMATE_STATES
+        or estimate["unsubscribed"]
+        or not estimate["sent_at"]
+        or _age_days(estimate["sent_at"], now) < rule["days_after_sent"]
+        or _step_already_queued(conn, estimate_id, rule["step_index"])
+    ):
+        return None
+
+    public_id, state, step = estimate["public_id"], estimate["state"], rule["step_index"]
+    result = {"public_id": public_id, "step_index": step}
+    detail = {"step_index": step, "template_name": rule["template_name"]}
+    try:
+        rendered = template_service.render_template(
+            conn, rule["template_name"], template_context(estimate)
+        )
+    except template_service.TemplateRenderError as exc:
+        status, event_type = "skipped", "estimate.followup_skipped"
+        from_state, to_state = None, None
+        result["reason"] = detail["reason"] = str(exc)
+    else:
+        key = _outbox_key(estimate_id, step)
+        cur = conn.execute(
+            """
+            INSERT INTO estimate_outbox
+                (idempotency_key, estimate_id, template_name, template_version,
+                 step_index, scheduled_for, status, recipient_label,
+                 subject, body, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)
+            ON CONFLICT(idempotency_key) DO NOTHING
+            """,
+            (
+                key, estimate_id, rendered["name"], rendered["version"], step, now_iso,
+                f"synthetic-customer:{public_id}", rendered["subject"], rendered["body"], now_iso,
+            ),
+        )
+        if cur.rowcount == 0:
+            return None
+        outbox_id = cur.lastrowid
+        conn.execute(
+            """
+            UPDATE estimates
+            SET state = 'followed_up', followup_count = followup_count + 1,
+                last_followup_at = ?, updated_at = ?
+            WHERE id = ?
+            """,
+            (now_iso, now_iso, estimate_id),
+        )
+        status, event_type = "queued", "estimate.followup_queued"
+        from_state, to_state = state, "followed_up"
+        result["outbox_id"] = outbox_id
+        detail.update(template_version=rendered["version"], outbox_id=outbox_id, idempotency_key=key)
+
+    event_id = _insert_estimate_event(
+        conn, estimate_id, event_type, actor, from_state, to_state, detail, now_iso,
+    )
+    return status, result, (
+        event_id, estimate_id, public_id, event_type, actor, from_state, to_state, detail, now_iso,
+    )
 
 
 # ---------------------------------------------------------------------------

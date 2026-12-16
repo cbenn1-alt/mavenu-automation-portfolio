@@ -6,6 +6,7 @@ matters, so assertions are equality checks, not ranges. All fixture data
 is synthetic.
 """
 from datetime import datetime, timedelta, timezone
+import sqlite3
 
 import pytest
 
@@ -245,3 +246,44 @@ def test_flush_sends_through_stub_adapter_and_logs(conn):
 
 def test_flush_with_empty_outbox_is_noop(conn):
     assert ca.flush_outbox(conn, now=T0) == []
+
+
+@pytest.mark.parametrize("stop", ["accepted", "unsubscribed"])
+def test_due_step_rechecks_stop_after_candidate_selection(conn, monkeypatch, stop):
+    estimate = sent_estimate(conn, days_ago=3)
+    list_open = ca._open_estimates
+
+    def snapshot_then_stop(connection):
+        found = list(list_open(connection))
+        if stop == "accepted":
+            es.transition_estimate(connection, estimate["public_id"], "accepted", "reviewer", now=T0)
+        else:
+            es.set_unsubscribed(connection, estimate["public_id"], "reviewer", now=T0)
+        return found
+
+    monkeypatch.setattr(ca, "_open_estimates", snapshot_then_stop)
+    assert ca.run_cadence(conn, now=T0)["queued"] == []
+    assert conn.execute("SELECT COUNT(*) FROM estimate_outbox").fetchone()[0] == 0
+    result = es.get_estimate(conn, estimate["public_id"])
+    assert result["state"] == ("accepted" if stop == "accepted" else "sent")
+    assert result["unsubscribed"] == (stop == "unsubscribed")
+
+
+def test_cadence_rolls_back_step_if_audit_insert_fails(conn):
+    estimate = sent_estimate(conn, days_ago=3)
+    conn.execute("""
+        CREATE TEMP TRIGGER test_reject_followup_audit
+        BEFORE INSERT ON estimate_events
+        WHEN NEW.event_type = 'estimate.followup_queued'
+        BEGIN
+            SELECT RAISE(ABORT, 'synthetic follow-up audit failure');
+        END
+    """)
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic follow-up audit failure"):
+        ca.run_cadence(conn, now=T0)
+    assert list(conn.iterdump()) == before
+    assert not conn.in_transaction
+    conn.execute("DROP TRIGGER test_reject_followup_audit")
+    assert len(ca.run_cadence(conn, now=T0)["queued"]) == 1
+    assert es.get_estimate(conn, estimate["public_id"])["followup_count"] == 1
