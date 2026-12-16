@@ -5,6 +5,7 @@ re-computation over the same rows — zero unexplained deltas. All fixture
 data is synthetic.
 """
 import json
+import pytest
 from datetime import datetime, timedelta, timezone
 
 from mavenu import cadence as ca
@@ -153,3 +154,70 @@ def test_effectiveness_empty_db(conn):
     report = rp.followup_effectiveness(conn)
     assert all(b["accept_rate"] is None for b in report["by_followup_count"])
     assert report["median_days_sent_to_accepted"] is None
+
+
+@pytest.mark.parametrize("combined", [True, False])
+def test_reports_use_one_snapshot_during_terminal_transition(conn, settings, combined):
+    from mavenu.db import get_connection
+
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    estimate = es.create_estimate(conn, {
+        "customer_name": "Snapshot Fixture", "service_type": "hvac",
+        "estimator": "Tester", "amount_cents": 10000,
+    }, actor="test", now=T0)
+    pid = estimate["public_id"]
+    es.transition_estimate(conn, pid, "sent", "test", now=T0)
+    read = (lambda connection: rp.report_sections(connection, now=T0)) if combined else rp.win_loss_report
+    before = read(conn)
+
+    class InterleavedRead:
+        wrote = False
+        estimate_reads = 0
+
+        def __getattr__(self, name):
+            return getattr(conn, name)
+
+        def execute(self, sql, *args):
+            if sql == "SELECT * FROM estimates":
+                self.estimate_reads += 1
+            if combined:
+                interleave = self.estimate_reads == 2
+                state, details = "accepted", {}
+            else:
+                interleave = "GROUP BY decline_reason" in sql
+                state, details = "declined", {"decline_reason": "price"}
+            if interleave and not self.wrote:
+                self.wrote = True
+                writer = get_connection(settings.db_path)
+                try:
+                    es.transition_estimate(writer, pid, state, "reviewer", now=T0, **details)
+                finally:
+                    writer.close()
+            return conn.execute(sql, *args)
+
+    reader = InterleavedRead()
+    assert read(reader) == before
+    assert reader.wrote and not conn.in_transaction
+    updated = read(conn)
+    if combined:
+        aging, win_loss, effectiveness = updated
+        assert aging["open_count"] == 0
+        assert win_loss["by_service_type"][0]["accepted"] == 1
+        assert effectiveness["by_followup_count"][0]["accepted"] == 1
+    else:
+        assert updated["by_service_type"][0]["declined"] == 1
+        assert updated["decline_reasons"] == [{"reason": "price", "count": 1}]
+
+
+def test_report_reads_keep_caller_transaction_open(conn):
+    conn.execute("BEGIN")
+    estimate = es.create_estimate(conn, {
+        "customer_name": "Caller Fixture", "service_type": "hvac",
+        "estimator": "Tester", "amount_cents": 10000,
+    }, actor="test", now=T0)
+    es.transition_estimate(conn, estimate["public_id"], "sent", "test", now=T0)
+    assert rp.report_sections(conn, now=T0)[0]["open_count"] == 1
+    assert rp.win_loss_report(conn)["by_service_type"][0]["sent"] == 1
+    assert conn.in_transaction
+    conn.rollback()
+    assert rp.report_sections(conn, now=T0)[0]["open_count"] == 0
