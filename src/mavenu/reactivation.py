@@ -444,6 +444,42 @@ def is_suppressed(customer: Mapping[str, Any], now: datetime) -> bool:
     return suppression_reason(customer, now) is not None
 
 
+@contextmanager
+def _reactivation_write(conn: sqlite3.Connection):
+    nested = conn.in_transaction
+    conn.execute("SAVEPOINT reactivation_write" if nested else "BEGIN IMMEDIATE")
+    try:
+        yield
+        if nested:
+            conn.execute("RELEASE SAVEPOINT reactivation_write")
+        else:
+            conn.commit()
+    except BaseException:
+        if conn.in_transaction:
+            if nested:
+                conn.execute("ROLLBACK TO SAVEPOINT reactivation_write")
+                conn.execute("RELEASE SAVEPOINT reactivation_write")
+            else:
+                conn.rollback()
+        raise
+
+
+
+def _change_customer_controls(conn, customer_id, sql, params, event_type, actor, detail, now_iso):
+    caller_transaction = conn.in_transaction
+    with _reactivation_write(conn):
+        if get_customer(conn, customer_id) is None:
+            raise ValidationError({"customer_id": "Unknown customer."})
+        if sql is None:
+            raise ValidationError({"suppression": "Nothing to change."})
+        conn.execute(sql, params)
+        event_id = _insert_event(conn, customer_id, event_type, actor, detail, now_iso)
+        updated = get_customer(conn, customer_id)
+    if not caller_transaction:
+        _print_event(event_id, customer_id, event_type, actor, detail, now_iso)
+    return updated
+
+
 def set_suppression(
     conn: sqlite3.Connection,
     customer_id: int,
@@ -455,11 +491,7 @@ def set_suppression(
     now: Optional[datetime] = None,
 ) -> dict:
     """Set or clear suppression flags. Every change is audit-logged."""
-    customer = get_customer(conn, customer_id)
-    if customer is None:
-        raise ValidationError({"customer_id": "Unknown customer."})
-    now_dt = _now_or(now)
-    now_iso = now_dt.isoformat()
+    now_iso = _now_or(now).isoformat()
     updates: list[str] = []
     params: list[Any] = []
     detail: dict[str, Any] = {}
@@ -475,20 +507,14 @@ def set_suppression(
             updates.append("active_job_ref = ?")
             params.append(active_job_ref)
             detail["active_job_ref"] = active_job_ref
-    if not updates:
-        raise ValidationError({"suppression": "Nothing to change."})
-    updates.append("updated_at = ?")
-    params.append(now_iso)
-    params.append(customer_id)
-    conn.execute(
-        f"UPDATE reactivation_customers SET {', '.join(updates)} WHERE id = ?",
-        tuple(params),
+    sql = None
+    if updates:
+        updates.append("updated_at = ?")
+        params.extend((now_iso, customer_id))
+        sql = f"UPDATE reactivation_customers SET {', '.join(updates)} WHERE id = ?"
+    return _change_customer_controls(
+        conn, customer_id, sql, params, "customer.suppression_set", actor, detail, now_iso,
     )
-    conn.commit()
-    _record_event(
-        conn, customer_id, "customer.suppression_set", actor, detail, created=now_iso
-    )
-    return get_customer(conn, customer_id)
 
 
 def record_complaint(
@@ -499,25 +525,13 @@ def record_complaint(
     now: Optional[datetime] = None,
 ) -> dict:
     """Record a customer complaint at ``now`` (suppresses win-back touches)."""
-    customer = get_customer(conn, customer_id)
-    if customer is None:
-        raise ValidationError({"customer_id": "Unknown customer."})
     now_iso = _now_or(now).isoformat()
-    conn.execute(
-        """
-        UPDATE reactivation_customers
-        SET complaint_at = ?, updated_at = ? WHERE id = ?
-        """,
-        (now_iso, now_iso, customer_id),
+    detail = {"complaint_at": now_iso, "lookback_days": COMPLAINT_LOOKBACK_DAYS}
+    return _change_customer_controls(
+        conn, customer_id,
+        "UPDATE reactivation_customers SET complaint_at = ?, updated_at = ? WHERE id = ?",
+        (now_iso, now_iso, customer_id), "customer.complaint_recorded", actor, detail, now_iso,
     )
-    conn.commit()
-    _record_event(
-        conn, customer_id, "customer.complaint_recorded", actor,
-        {"complaint_at": now_iso,
-         "lookback_days": COMPLAINT_LOOKBACK_DAYS},
-        created=now_iso,
-    )
-    return get_customer(conn, customer_id)
 
 
 # ---------------------------------------------------------------------------
@@ -788,26 +802,6 @@ def send_log(conn: sqlite3.Connection, limit: int = 200) -> list[dict]:
     return [dict(r) for r in rows]
 
 
-@contextmanager
-def _flush_write(conn: sqlite3.Connection):
-    nested = conn.in_transaction
-    conn.execute("SAVEPOINT reactivation_flush" if nested else "BEGIN IMMEDIATE")
-    try:
-        yield
-        if nested:
-            conn.execute("RELEASE SAVEPOINT reactivation_flush")
-        else:
-            conn.commit()
-    except BaseException:
-        if conn.in_transaction:
-            if nested:
-                conn.execute("ROLLBACK TO SAVEPOINT reactivation_flush")
-                conn.execute("RELEASE SAVEPOINT reactivation_flush")
-            else:
-                conn.rollback()
-        raise
-
-
 def flush_outbox(
     conn: sqlite3.Connection,
     adapter: Optional[MessageAdapter] = None,
@@ -826,7 +820,7 @@ def flush_outbox(
     flushed: list[dict] = []
     for candidate in outbox(conn, status="queued"):
         caller_transaction = conn.in_transaction
-        with _flush_write(conn):
+        with _reactivation_write(conn):
             row = conn.execute(
                 "SELECT * FROM reactivation_outbox WHERE id = ? AND status = 'queued'",
                 (candidate["id"],),

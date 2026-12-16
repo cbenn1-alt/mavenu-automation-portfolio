@@ -71,3 +71,8 @@ For an eligible row, the local attempt log, status and audit event likewise
 commit together and roll back on database failure. Caller transactions are
 not committed by flush; the durable audit lives in SQLite. The transaction
 does not undo external side effects and is not a live delivery guarantee.
+
+Do-not-contact changes, active-job changes and new complaints commit with
+their own durable audit row. If that audit cannot be written, the customer
+record is unchanged. The response reflects the same database snapshot, and
+a caller-owned transaction still owns the final commit or rollback.
