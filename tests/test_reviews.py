@@ -700,3 +700,48 @@ def test_ingest_csv_reports_physical_row_width_errors_after_multiline_field(conn
     assert conn.execute("SELECT body FROM reviews WHERE external_id='first'").fetchone()[0] == (
         "Good, fast\r\nservice"
     )
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_csv_late_audit_failure_rolls_back_every_imported_row(conn, nested):
+    existing = ingest_event(conn, _event("csv-existing", stars=1), now=T0)
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_second_csv_route BEFORE INSERT ON review_events
+        WHEN NEW.event_type = 'routed' AND
+             (SELECT external_id FROM reviews WHERE id = NEW.review_id) = 'csv-second'
+        BEGIN SELECT RAISE(ABORT, 'synthetic second CSV audit failure'); END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("UPDATE reviews SET title = 'caller-owned' WHERE id = ?",
+                     (existing["review_id"],))
+    before = list(conn.iterdump())
+    text = ("external_id,stars,body,reviewed_at\n"
+            "csv-first,1,Terrible.,2026-10-23T10:00:00Z\n"
+            "invalid,8,Terrible.,2026-10-23T10:00:00Z\n"
+            "csv-second,1,Terrible.,2026-10-23T10:00:00Z\n")
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic second CSV audit failure"):
+        ingest_csv(conn, text, now=T0)
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+
+    conn.execute("DROP TRIGGER fail_second_csv_route")
+    result = ingest_csv(conn, text, now=T0)
+    assert (result["ingested"], result["duplicates"], result["skipped"]) == (2, 0, 1)
+    assert result["errors"][0]["row"] == 3
+    replay = ingest_csv(conn, text, now=T0)
+    assert (replay["ingested"], replay["duplicates"], replay["skipped"]) == (0, 2, 1)
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
+
+
+def test_csv_without_valid_rows_does_not_open_write_scope(conn, monkeypatch):
+    def fail_scope(_conn):
+        pytest.fail("No write scope is needed when there are no valid records")
+
+    monkeypatch.setattr(reviews, "_queue_write", fail_scope)
+    assert ingest_csv(conn, "external_id,body,reviewed_at\n", now=T0)["ingested"] == 0
+    invalid = ingest_csv(conn, "external_id,body,reviewed_at\nshort,row\n", now=T0)
+    assert invalid["skipped"] == 1

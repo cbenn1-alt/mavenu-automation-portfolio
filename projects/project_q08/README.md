@@ -32,7 +32,10 @@ Nothing posts itself; that is the point.
   invalid values and wrong-width rows are skipped with physical start-line
   numbers. Nonblank unique headers must include `external_id`, `body`, and
   `reviewed_at`; framing errors reported by the CSV parser reject the whole
-  file before any review or audit writes.
+  file before any review or audit writes. Valid rows share one database
+  transaction: an unexpected persistence failure rolls back the whole
+  import without committing caller-owned work. Operational stdout is not
+  transactional; the database audit rows are authoritative.
 - **Tag** (`tagger.LexiconTagger` behind the `ReviewTagger` protocol):
   word-boundary lexicon matching with one-token negation scope ("not
   fair" flips polarity); sentiment confidence = hit margin / total hits;

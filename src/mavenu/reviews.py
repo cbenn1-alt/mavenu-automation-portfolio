@@ -448,6 +448,7 @@ def ingest_csv(
     if not {"external_id", "body", "reviewed_at"} <= set(header):
         raise ReviewError("Review CSV requires external_id, body, and reviewed_at headers.")
 
+    validated = []
     for lineno, cells in records:
         if len(cells) != len(header):
             stats["skipped"] += 1
@@ -460,15 +461,26 @@ def ingest_csv(
         if raw["stars"] == "":
             raw["stars"] = None
         try:
-            out = ingest_event(conn, raw, tagger=tagger, actor=actor, now=now)
+            norm = normalize_event(raw)
         except (ValidationError, ReviewError) as exc:
             stats["skipped"] += 1
             stats["errors"].append({"row": lineno, "error": str(exc)})
             continue
-        if out["duplicate"]:
-            stats["duplicates"] += 1
-        else:
-            stats["ingested"] += 1
+        validated.append(norm)
+
+    if not validated:
+        return stats
+    with _queue_write(conn):
+        for norm in validated:
+            now_dt = _now_or(now)
+            out = _ingest_normalized(
+                conn, norm, tagger or LexiconTagger(), actor, now_dt,
+                now_dt.isoformat(timespec="seconds"),
+            )
+            if out["duplicate"]:
+                stats["duplicates"] += 1
+            else:
+                stats["ingested"] += 1
     return stats
 
 
