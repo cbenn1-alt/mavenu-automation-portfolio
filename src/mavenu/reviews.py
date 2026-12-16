@@ -305,6 +305,30 @@ def ingest_event(
     now_dt = _now_or(now)
     ingested_at = now_dt.isoformat(timespec="seconds")
 
+    nested = conn.in_transaction
+    # Lock standalone ingestion before looking up its natural key.
+    conn.execute("SAVEPOINT review_ingest" if nested else "BEGIN IMMEDIATE")
+    try:
+        result = _ingest_normalized(conn, norm, tagger, actor, now_dt, ingested_at)
+        if nested:
+            conn.execute("RELEASE SAVEPOINT review_ingest")
+        else:
+            conn.commit()
+    except BaseException:
+        if conn.in_transaction:
+            if nested:
+                conn.execute("ROLLBACK TO SAVEPOINT review_ingest")
+                conn.execute("RELEASE SAVEPOINT review_ingest")
+            else:
+                conn.rollback()
+        raise
+    return result
+
+
+def _ingest_normalized(
+    conn: sqlite3.Connection, norm: dict, tagger: ReviewTagger, actor: str,
+    now_dt: datetime, ingested_at: str,
+) -> dict:
     existing = conn.execute(
         "SELECT id FROM reviews WHERE source = ? AND external_id = ?",
         (norm["source"], norm["external_id"]),
@@ -374,7 +398,6 @@ def ingest_event(
     else:
         _record_event(conn, review_id, "no_action", "system",
                       {"reason": "no negative signal; no queue entry"})
-    conn.commit()
     return {"review_id": review_id, "duplicate": False, "queue": queue_row}
 
 
@@ -529,27 +552,41 @@ def decide_draft(
     human to copy and send manually", which is the whole point: the system
     never posts responses itself.
     """
-    row = conn.execute(
-        "SELECT id, review_id, status FROM review_drafts WHERE id = ?",
-        (draft_id,),
-    ).fetchone()
-    if not row:
-        raise ReviewError(f"No draft {draft_id}.")
-    if row["status"] != "draft":
-        raise ReviewError(
-            f"Draft {draft_id} is already {row['status']!r}; only drafts can be decided."
+    nested = conn.in_transaction
+    conn.execute("SAVEPOINT review_draft_decision" if nested else "BEGIN IMMEDIATE")
+    try:
+        row = conn.execute(
+            "SELECT id, review_id, status FROM review_drafts WHERE id = ?",
+            (draft_id,),
+        ).fetchone()
+        if not row:
+            raise ReviewError(f"No draft {draft_id}.")
+        if row["status"] != "draft":
+            raise ReviewError(
+                f"Draft {draft_id} is already {row['status']!r}; only drafts can be decided."
+            )
+        new_status = "approved" if approve else "rejected"
+        now_iso = utcnow_iso()
+        conn.execute(
+            """UPDATE review_drafts
+               SET status = ?, approved_by = ?, decided_at = ?
+               WHERE id = ?""",
+            (new_status, approver, now_iso, draft_id),
         )
-    new_status = "approved" if approve else "rejected"
-    now_iso = utcnow_iso()
-    conn.execute(
-        """UPDATE review_drafts
-           SET status = ?, approved_by = ?, decided_at = ?
-           WHERE id = ?""",
-        (new_status, approver, now_iso, draft_id),
-    )
-    _record_event(conn, row["review_id"], "draft_decided", approver,
-                  {"draft_id": draft_id, "decision": new_status})
-    conn.commit()
+        _record_event(conn, row["review_id"], "draft_decided", approver,
+                      {"draft_id": draft_id, "decision": new_status})
+        if nested:
+            conn.execute("RELEASE SAVEPOINT review_draft_decision")
+        else:
+            conn.commit()
+    except BaseException:
+        if conn.in_transaction:
+            if nested:
+                conn.execute("ROLLBACK TO SAVEPOINT review_draft_decision")
+                conn.execute("RELEASE SAVEPOINT review_draft_decision")
+            else:
+                conn.rollback()
+        raise
     return {"draft_id": draft_id, "status": new_status}
 
 

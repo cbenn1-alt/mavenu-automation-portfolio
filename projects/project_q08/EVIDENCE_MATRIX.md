@@ -38,3 +38,18 @@ describe the fixture, not the real world.
 - Responses never auto-post — claim #14 (four independent assertions).
 - Performance numbers are fixture-labeled estimates, never real-world
   measurements — README + TEST_RESULTS.md disclaimers.
+
+### Ingest transaction
+
+A synthetic review, its tags and routing, and its database audit records are
+one write unit. A failed routing audit insert is rolled back without affecting
+caller-owned work; a retry can then create the complete review and subsequent
+natural-key replays return it without duplicate records. No external posting or
+delivery is involved. Process stdout is not durable audit evidence.
+
+### Draft decision persistence
+
+A human approve/reject decision and its database audit event share one SQLite
+write scope. Failed event insertion preserves the prior draft and any
+caller-owned work; retry records exactly one decision. Approval is still a
+local state change only, with no send or posting action.
