@@ -933,14 +933,14 @@ def reject_document(
     """Human rejection of a whole document (terminal). Raises KeyError for
     an unknown doc_id and InvalidTransition for a terminal document."""
     moment = _now_or(now)
-    row = conn.execute(
-        "SELECT * FROM docintel_documents WHERE doc_id = ?", (doc_id,)
-    ).fetchone()
-    if row is None:
-        raise KeyError(f"No document with doc_id {doc_id!r}.")
-    _set_doc_state(conn, row, "rejected", actor, detail or "rejected by human review", moment)
-    conn.commit()
-    return get_document(conn, doc_id)
+    with _document_write(conn):
+        row = conn.execute(
+            "SELECT * FROM docintel_documents WHERE doc_id = ?", (doc_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"No document with doc_id {doc_id!r}.")
+        _set_doc_state(conn, row, "rejected", actor, detail or "rejected by human review", moment)
+        return get_document(conn, doc_id)
 
 
 def doc_history(conn: sqlite3.Connection, doc_id: str) -> list[dict]:
