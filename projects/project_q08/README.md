@@ -29,7 +29,10 @@ Nothing posts itself; that is the point.
 - **Ingest** (`reviews.ingest_event`, `ingest_csv`): validates every event
   (source, external_id, body ≤ 4000 chars, ISO-8601 timestamp, stars 1–5
   optional); idempotent on `(source, external_id)` — re-ingest is a no-op;
-  malformed CSV rows are skipped with row numbers, never silently dropped
+  invalid values and wrong-width rows are skipped with physical start-line
+  numbers. Nonblank unique headers must include `external_id`, `body`, and
+  `reviewed_at`; framing errors reported by the CSV parser reject the whole
+  file before any review or audit writes.
 - **Tag** (`tagger.LexiconTagger` behind the `ReviewTagger` protocol):
   word-boundary lexicon matching with one-token negation scope ("not
   fair" flips polarity); sentiment confidence = hit margin / total hits;

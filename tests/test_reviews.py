@@ -664,3 +664,39 @@ def test_dashboard_does_not_commit_caller_owned_work(conn):
     conn.rollback()
     sla, queues, n_reviews = reviews.dashboard_snapshot(conn, now=T0)
     assert sla["open"] == len(queues["queues"]) == n_reviews == 0
+
+@pytest.mark.parametrize("header", [
+    "external_id,body,body,reviewed_at",
+    "external_id,body,reviewed_at, ",
+    "external_id,body",
+])
+def test_ingest_csv_rejects_ambiguous_header_before_writes(conn, header):
+    before = list(conn.iterdump())
+    with pytest.raises(ReviewError, match="header"):
+        ingest_csv(conn, header + "\nvalid,Good,2026-10-23T10:00:00Z\n", now=T0)
+    assert list(conn.iterdump()) == before
+
+
+def test_ingest_csv_rejects_broken_framing_before_valid_prefix_writes(conn):
+    before = list(conn.iterdump())
+    text = 'external_id,body,reviewed_at\nvalid,Good,2026-10-23T10:00:00Z\nbroken,"unfinished'
+    with pytest.raises(ReviewError, match="Malformed review CSV"):
+        ingest_csv(conn, text, now=T0)
+    assert list(conn.iterdump()) == before
+
+
+def test_ingest_csv_reports_physical_row_width_errors_after_multiline_field(conn):
+    text = (
+        'external_id,body,reviewed_at\r\n'
+        'first,"Good, fast\r\nservice",2026-10-23T10:00:00Z\r\n'
+        '\r\n'
+        'extra,Good,2026-10-23T10:00:00Z,extra\r\n'
+        'short,Good\r\n'
+        'last,Good,2026-10-23T10:00:00Z\r\n'
+    )
+    stats = ingest_csv(conn, text, now=T0)
+    assert (stats["ingested"], stats["duplicates"], stats["skipped"]) == (2, 0, 2)
+    assert [error["row"] for error in stats["errors"]] == [5, 6]
+    assert conn.execute("SELECT body FROM reviews WHERE external_id='first'").fetchone()[0] == (
+        "Good, fast\r\nservice"
+    )
