@@ -88,18 +88,19 @@ def _insert_document(
     batch: str,
     moment: datetime,
     actor: str,
-) -> int:
+) -> Optional[int]:
     cur = conn.execute(
         """
         INSERT INTO docintel_documents
             (doc_id, doc_type, source_format, source_text, state,
              actor, created_at, updated_at)
         VALUES (?, ?, ?, ?, 'ingested', ?, ?, ?)
+        ON CONFLICT(doc_id) DO NOTHING
         """,
         (doc_id, doc_type, source_format, text, actor,
          moment.isoformat(timespec="seconds"), moment.isoformat(timespec="seconds")),
     )
-    return cur.lastrowid
+    return cur.lastrowid if cur.rowcount else None
 
 
 def _raise_duplicate_exception(
@@ -191,15 +192,12 @@ def _ingest_items(
                     conn, doc_id, seen_in_batch[doc_id], lineno, batch, moment, actor=actor
                 )
                 continue
-            existing = conn.execute(
-                "SELECT id FROM docintel_documents WHERE doc_id = ?", (doc_id,)
-            ).fetchone()
-            if existing:
-                result["skipped_idempotent"] += 1
-                continue
             row_id = _insert_document(
                 conn, doc_id, doc_type, source_format, text, batch, moment, actor
             )
+            if row_id is None:
+                result["skipped_idempotent"] += 1
+                continue
             seen_in_batch[doc_id] = row_id
             result["inserted"] += 1
         _insert_run(conn, kind, result, actor, moment)

@@ -12,7 +12,7 @@ Ingest business documents (invoices, receipts, contracts), extract their key fie
 |---|---|---|
 | FR-01 | Ingest a batch of documents as JSON or CSV (list of `{doc_id, doc_type, text}`), reporting per-row errors without aborting the batch, including non-object entries in JSON arrays and excess cells in CSV rows. Blank or duplicate CSV headers and parser-detected malformed quoting fail before input rows are stored | Done |
 | FR-02 | Ingest a single text document directly | Done |
-| FR-03 | Re-ingesting an already-stored `doc_id` is idempotent: no duplicate document, no duplicate exception, counted as `skipped_idempotent` | Done |
+| FR-03 | Re-ingesting an already-stored `doc_id` is idempotent: no duplicate document, no duplicate exception, counted as `skipped_idempotent`, including competing normal imports. SQLite resolves the conflict on `doc_id` only; an already-stale caller-owned snapshot may still require that caller to retry | Done |
 | FR-04 | A second occurrence of the same `doc_id` **within one batch** raises a `duplicate_document` exception (open, linked to the doc) | Done |
 | FR-05 | Deterministic, rule-based field extraction for invoices, receipts, and contracts, with per-field confidence (`0.00–1.00`) and provenance (`rule_id`, 1-based source line, raw matched text) | Done |
 | FR-06 | Extraction is purely deterministic: same input always yields the same fields; no randomness, no external model, no network | Done |
