@@ -58,6 +58,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from collections import Counter
 from dataclasses import dataclass
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -814,6 +815,36 @@ def list_overrides(conn: sqlite3.Connection) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def _verify_result_coverage(jobs: list[Job], solution: Solution) -> None:
+    """Require exactly one disposition per input and its actual job duration."""
+    durations = {job.external_id: job.duration_min for job in jobs}
+    counts = Counter(item.job_id for item in (*solution.assignments, *solution.infeasible))
+    unknown = sorted(counts.keys() - durations.keys())
+    missing = sorted(durations.keys() - counts.keys())
+    repeated = sorted(job_id for job_id, count in counts.items() if count != 1)
+    wrong_duration = sorted(
+        a.job_id for a in solution.assignments
+        if a.job_id in durations and a.duration_min != durations[a.job_id]
+    )
+    infeasibility_codes = (
+        INF_NO_FEASIBLE_SLOT, INF_NO_SHIFT_OVERLAP, INF_NO_SKILLED_TECH,
+        INF_PIN_SKILL_MISMATCH, INF_PIN_UNSATISFIABLE, INF_WINDOW_TOO_SHORT,
+    )
+    unexplained = sorted(
+        item.job_id for item in solution.infeasible
+        if not item.violated or any(code not in infeasibility_codes for code in item.violated)
+    )
+    messages = [
+        f"{label}: {', '.join(ids)}"
+        for label, ids in (("unknown jobs", unknown), ("missing jobs", missing),
+                           ("duplicate dispositions", repeated), ("wrong duration", wrong_duration),
+                           ("invalid infeasibility codes", unexplained))
+        if ids
+    ]
+    if messages:
+        raise DispatchError("Solver produced invalid result: " + "; ".join(messages))
+
+
 def run_solver(conn: sqlite3.Connection,
                policy: Optional[DispatchPolicy] = None,
                actor: str = "system",
@@ -831,7 +862,8 @@ def run_solver(conn: sqlite3.Connection,
         pins = current_pins(conn)
         t0 = time.perf_counter()
 
-        solution = policy.solve(jobs, techs, pins)
+        solution = policy.solve(list(jobs), list(techs), dict(pins))
+        _verify_result_coverage(jobs, solution)
         violations = verify_solution(techs, jobs,
                                      {a.job_id: a for a in solution.assignments},
                                      pins)

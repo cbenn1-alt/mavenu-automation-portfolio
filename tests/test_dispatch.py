@@ -532,6 +532,43 @@ def test_override_audit_completeness_and_pin_honored(conn):
             assert REASON_PINNED in json.loads(a["reason_codes"])
 
 
+@pytest.mark.parametrize("fault", ["missing", "duplicate", "both", "duration", "unknown", "mutated_inputs", "no_diagnostic", "bad_diagnostic"])
+def test_rejects_policy_outputs_that_do_not_account_for_jobs_exactly(conn, fault):
+    create_tech(conn, _tech(), actor="test")
+    create_job(conn, _job(), actor="test")
+    before = run_solver(conn, actor="test")
+    original = d.run_detail(conn, before["run_id"])
+    count = conn.execute("SELECT COUNT(*) FROM dispatch_events").fetchone()[0]
+
+    class IncompletePolicy(GreedyLocalImprovementPolicy):
+        def solve(self, jobs, techs, pins):
+            result = super().solve(jobs, techs, pins)
+            one = result.assignments[0]
+            if fault in ("missing", "mutated_inputs"):
+                result.assignments.clear()
+                if fault == "mutated_inputs":
+                    jobs.clear()
+            elif fault == "duplicate":
+                result.assignments.append(one)
+            elif fault == "both":
+                result.infeasible.append(dm.InfeasibleJob(one.job_id, [INF_NO_FEASIBLE_SLOT]))
+            elif fault == "duration":
+                one.duration_min += 60
+            elif fault in ("no_diagnostic", "bad_diagnostic"):
+                result.assignments.clear()
+                codes = [] if fault == "no_diagnostic" else ["not-a-constraint"]
+                result.infeasible.append(dm.InfeasibleJob(one.job_id, codes))
+            else:
+                one.job_id = "not-an-input-job"
+            return result
+
+    with pytest.raises(DispatchError, match="invalid result"):
+        run_solver(conn, policy=IncompletePolicy(), actor="test")
+    assert d.latest_run_id(conn) == before["run_id"]
+    assert d.run_detail(conn, before["run_id"]) == original
+    assert conn.execute("SELECT COUNT(*) FROM dispatch_events").fetchone()[0] == count
+
+
 def test_pin_forces_non_greedy_choice(conn):
     # Two techs, one hvac job next to tech B's home: greedy picks B, but a
     # pin to A must win and be labeled PINNED.
