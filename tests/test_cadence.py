@@ -320,3 +320,49 @@ def test_expiry_rolls_back_if_audit_insert_fails(conn):
     assert not conn.in_transaction
     conn.execute("DROP TRIGGER test_reject_expiry_audit")
     assert ca.sweep_expired(conn, now=T0)[0]["public_id"] == estimate["public_id"]
+
+
+def test_flush_rolls_back_sent_status_if_log_insert_fails(conn):
+    sent_estimate(conn, days_ago=3)
+    assert len(ca.run_cadence(conn, now=T0)["queued"]) == 1
+    conn.execute("""
+        CREATE TEMP TRIGGER test_reject_send_log
+        BEFORE INSERT ON send_log
+        BEGIN
+            SELECT RAISE(ABORT, 'synthetic send-log failure');
+        END
+    """)
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic send-log failure"):
+        ca.flush_outbox(conn, now=T0)
+    assert list(conn.iterdump()) == before
+    assert not conn.in_transaction
+    conn.execute("DROP TRIGGER test_reject_send_log")
+    assert len(ca.flush_outbox(conn, now=T0)) == 1
+    assert ca.flush_outbox(conn, now=T0) == []
+
+
+def test_flush_rechecks_status_before_calling_stub(conn, monkeypatch):
+    sent_estimate(conn, days_ago=3)
+    assert len(ca.run_cadence(conn, now=T0)["queued"]) == 1
+    snapshot_outbox = ca.outbox
+    adapter_calls = []
+
+    class RecordingStub(ca.StubMessageAdapter):
+        def send(self, recipient_label, subject, body):
+            adapter_calls.append(recipient_label)
+            return super().send(recipient_label, subject, body)
+
+    stub = RecordingStub()
+
+    def snapshot_then_flush(connection, *, status):
+        selected = snapshot_outbox(connection, status=status)
+        with monkeypatch.context() as patch:
+            patch.setattr(ca, "outbox", snapshot_outbox)
+            assert len(ca.flush_outbox(connection, adapter=stub, now=T0)) == 1
+        return selected
+
+    monkeypatch.setattr(ca, "outbox", snapshot_then_flush)
+    assert ca.flush_outbox(conn, adapter=stub, now=T0) == []
+    assert len(adapter_calls) == 1
+    assert conn.execute("SELECT COUNT(*) FROM send_log").fetchone()[0] == 1
