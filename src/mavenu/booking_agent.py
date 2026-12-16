@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Protocol
 
@@ -145,9 +146,18 @@ def _now_iso(now: Optional[datetime]) -> str:
     return _now_or(now).isoformat(timespec="seconds")
 
 
-def _next_public_id(conn: sqlite3.Connection) -> str:
-    n = conn.execute("SELECT COUNT(*) AS c FROM booking_conversations").fetchone()["c"]
-    return f"CONV-{n + 1:06d}"
+@contextmanager
+def _booking_write(conn: sqlite3.Connection):
+    """Keep booking mutations scoped without committing the caller's work."""
+    conn.execute("SAVEPOINT booking_write")
+    try:
+        yield
+        conn.execute("RELEASE SAVEPOINT booking_write")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT booking_write")
+            conn.execute("RELEASE SAVEPOINT booking_write")
+        raise
 
 
 def _get_conversation(conn: sqlite3.Connection, public_id: str) -> sqlite3.Row:
@@ -326,34 +336,41 @@ def start_conversation(
 ) -> dict[str, Any]:
     """Open a conversation; the agent's first turn identifies it as automated."""
     manager = DialogueManager(policy)
-    public_id = _next_public_id(conn)
-    cur = conn.execute(
-        """
-        INSERT INTO booking_conversations (public_id, state, created_at, updated_at)
-        VALUES (?, 'greeting', ?, ?)
-        """,
-        (public_id, _now_iso(now), _now_iso(now)),
-    )
-    conversation_id = cur.lastrowid
-    greeting = manager.start()
-    _log_turn(
-        conn,
-        conversation_id,
-        "agent",
-        greeting.agent_message,
-        greeting.confidence,
-        {
-            "state_before": greeting.transition[0],
-            "state_after": greeting.transition[1],
-            "action": greeting.action,
-            "confidence": greeting.confidence,
-            "extracted": {},
-            "reason": None,
-        },
-        now,
-    )
-    _set_state(conn, conversation_id, greeting.state, now)
-    conn.commit()
+    with _booking_write(conn):
+        cur = conn.execute(
+            """
+            INSERT INTO booking_conversations (public_id, state, created_at, updated_at)
+            VALUES (
+                printf('CONV-%06d', COALESCE(
+                    (SELECT seq FROM sqlite_sequence WHERE name = 'booking_conversations'), 0
+                ) + 1),
+                'greeting', ?, ?
+            )
+            """,
+            (_now_iso(now), _now_iso(now)),
+        )
+        conversation_id = cur.lastrowid
+        public_id = conn.execute(
+            "SELECT public_id FROM booking_conversations WHERE id = ?", (conversation_id,)
+        ).fetchone()["public_id"]
+        greeting = manager.start()
+        _log_turn(
+            conn,
+            conversation_id,
+            "agent",
+            greeting.agent_message,
+            greeting.confidence,
+            {
+                "state_before": greeting.transition[0],
+                "state_after": greeting.transition[1],
+                "action": greeting.action,
+                "confidence": greeting.confidence,
+                "extracted": {},
+                "reason": None,
+            },
+            now,
+        )
+        _set_state(conn, conversation_id, greeting.state, now)
     log_system_event("booking_agent.started", {"conversation": public_id})
     return {
         "public_id": public_id,
@@ -656,8 +673,7 @@ def purge_old_conversations(
     from datetime import timedelta
 
     cutoff = (_now_or(now) - timedelta(days=retention_days)).isoformat(timespec="seconds")
-    conn.execute("SAVEPOINT booking_retention")
-    try:
+    with _booking_write(conn):
         ids = [
             r["id"]
             for r in conn.execute(
@@ -688,12 +704,6 @@ def purge_old_conversations(
                 "WHERE conversation_id = ? AND (slot_when != '' OR slots_json != '{}')",
                 (cid,),
             )
-        conn.execute("RELEASE SAVEPOINT booking_retention")
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK TO SAVEPOINT booking_retention")
-            conn.execute("RELEASE SAVEPOINT booking_retention")
-        raise
     log_system_event(
         "booking_agent.purged",
         {"conversations": len(ids), "turns": turns, "slots": slots},

@@ -58,6 +58,10 @@ see EVIDENCE_MATRIX.md).
     text in booking records. All copies are cleared in one database scope;
     the purge does not commit unrelated caller-owned work.
 
+A conversation reference is allocated with the session's first write from
+SQLite's monotonic sequence. Creating a session and recording its greeting
+succeed or roll back together; the reference format is unchanged.
+
 ## Non-functional requirements
 
 - **Determinism**: identical inputs → identical decisions (policy is pure;
