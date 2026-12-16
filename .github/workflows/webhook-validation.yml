@@ -42,3 +42,5 @@ jobs:
         run: python -m pytest -q tests/test_kpi_rollup.py tests/test_kpi_rollup_api.py
       - name: Run synthetic entity resolution service and WSGI tests
         run: python -m pytest -q tests/test_entity_resolution.py tests/test_entity_resolution_api.py
+      - name: Run synthetic estimate lifecycle and cadence tests
+        run: python -m pytest -q tests/test_estimates.py tests/test_estimates_api.py tests/test_estimate_reports.py tests/test_estimate_templates.py tests/test_cadence.py

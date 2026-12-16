@@ -29,7 +29,8 @@ with an outbox queue — it does not send real messages.
   rejected, tested.
 - FR-2.3 Every transition stamps the relevant `*_at` column (UTC
   ISO-8601) and writes an `estimate_events` row (actor, from/to, detail)
-  plus a JSON stdout log line.
+  plus a JSON stdout log line. The state change and database audit entry
+  succeed or roll back together.
 
 ### FR-3 Decline reasons
 - FR-3.1 Moving to `declined` requires a `decline_reason` from the closed

@@ -3,6 +3,7 @@
 All customer names and data below are synthetic fixtures.
 """
 from datetime import datetime, timezone
+import sqlite3
 
 import pytest
 
@@ -223,3 +224,32 @@ def test_migration_004_down_step_rolls_back_for_real(conn):
 def test_rollback_unapplied_migration_is_noop(conn):
     rollback_migration(conn, "004_estimates.sql")
     assert rollback_migration(conn, "004_estimates.sql") is False
+
+
+@pytest.mark.parametrize("outer_transaction", [False, True])
+def test_transition_rolls_back_if_audit_insert_fails(conn, outer_transaction):
+    estimate = make_estimate(conn, "sent")
+    conn.execute("""
+        CREATE TEMP TRIGGER test_reject_estimate_audit
+        BEFORE INSERT ON estimate_events
+        WHEN NEW.event_type = 'estimate.accepted'
+        BEGIN
+            SELECT RAISE(ABORT, 'synthetic audit failure');
+        END
+    """)
+    original = list(conn.iterdump())
+    if outer_transaction:
+        conn.execute("UPDATE estimates SET notes = 'caller-owned' WHERE id = ?", (estimate["id"],))
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic audit failure"):
+        es.transition_estimate(conn, estimate["public_id"], "accepted", "reviewer", now=T0)
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is outer_transaction
+    conn.execute("DROP TRIGGER test_reject_estimate_audit")
+    assert es.transition_estimate(
+        conn, estimate["public_id"], "accepted", "reviewer", now=T0
+    )["state"] == "accepted"
+    assert conn.in_transaction is outer_transaction
+    if outer_transaction:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
