@@ -254,19 +254,26 @@ def ingest_csv(
 ) -> dict:
     """Ingest a CSV with named, unambiguous doc_id, doc_type, text columns."""
     moment = _now_or(now)
-    reader = csv.DictReader(io.StringIO(csv_text or ""))
-    headers = reader.fieldnames
+    reader = csv.DictReader(io.StringIO(csv_text or ""), strict=True)
     fatal = None
-    if not headers:
-        fatal = "CSV must have a header row."
-    elif any(not header.strip() for header in headers):
-        fatal = "CSV header names cannot be blank."
-    elif len(set(headers)) != len(headers):
-        fatal = "CSV header names must be unique."
-    else:
-        missing = [c for c in ("doc_id", "doc_type", "text") if c not in headers]
-        if missing:
-            fatal = f"Missing required columns: {', '.join(missing)}."
+    rows = []
+    try:
+        headers = reader.fieldnames
+        if not headers:
+            fatal = "CSV must have a header row."
+        elif any(not header.strip() for header in headers):
+            fatal = "CSV header names cannot be blank."
+        elif len(set(headers)) != len(headers):
+            fatal = "CSV header names must be unique."
+        else:
+            missing = [c for c in ("doc_id", "doc_type", "text") if c not in headers]
+            if missing:
+                fatal = f"Missing required columns: {', '.join(missing)}."
+            else:
+                rows = list(reader)
+    except csv.Error:
+        # The next logical row is ambiguous, so never import a prefix.
+        fatal = "Malformed CSV record."
     if fatal is not None:
         result = {
             "kind": "ingest_csv",
@@ -277,7 +284,7 @@ def ingest_csv(
         with _document_write(conn):
             _insert_run(conn, "ingest_csv", result, actor, moment)
         return result
-    return _ingest_items(conn, list(reader), "csv", actor=actor, now=moment)
+    return _ingest_items(conn, rows, "csv", actor=actor, now=moment)
 
 
 def ingest_text(
