@@ -65,6 +65,9 @@ def sanitize_cell(value: Any) -> tuple[str, bool]:
 _AMOUNT_RE = re.compile(r"^-?\d{1,15}(\.\d{1,2})?$")
 
 
+_GROUPED_AMOUNT_RE = re.compile(r"^-?\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?$")
+
+
 def parse_amount_cents(raw: Any) -> int:
     """Parse a money amount to integer cents using Decimal. Raises ValueError.
 
@@ -74,7 +77,11 @@ def parse_amount_cents(raw: Any) -> int:
     """
     if raw is None:
         raise ValueError("amount is required")
-    text = str(raw).strip().replace("$", "").replace(",", "")
+    text = str(raw).strip().removeprefix("$")
+    if "," in text:
+        if not _GROUPED_AMOUNT_RE.fullmatch(text):
+            raise ValueError(f"amount must be a plain decimal number, got {str(raw)!r}")
+        text = text.replace(",", "")
     if not _AMOUNT_RE.fullmatch(text):
         raise ValueError(f"amount must be a plain decimal number, got {str(raw)!r}")
     amount = Decimal(text)
