@@ -329,6 +329,19 @@ def test_ingest_csv_reports_surplus_cells_and_preserves_later_valid_text(conn):
     assert raw_text == "Vendor: Test Co, Inc.\r\nTotal: $30.00"
 
 
+@pytest.mark.parametrize("payload", [
+    'doc_id,doc_type,text\r\nDOC-OK,invoice,valid\r\nDOC-BAD,invoice,"unclosed\r\n',
+    'doc_id,doc_type,"unclosed\r\n',
+])
+def test_ingest_csv_framing_error_records_fatal_run_without_documents(conn, payload):
+    result = ingest_csv(conn, payload, now=NOW)
+    assert result["inserted"] == 0
+    assert result["errors"][0]["row"] == 0
+    assert "Malformed CSV" in result["errors"][0]["fatal"]
+    assert not list_documents(conn)
+    assert json.loads(conn.execute("SELECT stats_json FROM docintel_runs").fetchone()[0]) == result
+
+
 def test_ingest_csv_missing_columns_is_fatal(conn):
     result = ingest_csv(conn, "doc_id,doc_type\nDOC-X,invoice\n", actor="test", now=NOW)
     assert result["inserted"] == 0
