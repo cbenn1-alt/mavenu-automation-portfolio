@@ -55,6 +55,45 @@ def run_script(conn, script, adapter=None, policy=None):
     return pid, results
 
 
+@pytest.mark.parametrize(("script", "message", "target"), [
+    ([], "i need hvac", "agent"),
+    (["i need hvac", "58102"], "???", "handoff"),
+    (HAPPY_SCRIPT[:-1], "yes", "agent"),
+])
+def test_turn_failure_rolls_back_the_transcript_slots_and_outcome(conn, script, message, target):
+    pid, _ = run_script(conn, script)
+    before = ba.get_conversation(conn, pid)
+    conn.execute("CREATE TABLE caller_work(value TEXT)")
+    conn.execute("INSERT INTO caller_work VALUES ('keep')")
+    booked_before = ba.list_bookings(conn)
+    queue_before = ba.handoff_queue(conn)
+    if target == "agent":
+        conn.execute("""
+            CREATE TEMP TRIGGER fail_turn BEFORE INSERT ON booking_turns
+            WHEN NEW.role = 'agent'
+            BEGIN SELECT RAISE(ABORT, 'late turn failure'); END
+        """)
+    else:
+        conn.execute("""
+            CREATE TEMP TRIGGER fail_turn BEFORE INSERT ON booking_handoffs
+            BEGIN SELECT RAISE(ABORT, 'late turn failure'); END
+        """)
+    with pytest.raises(sqlite3.IntegrityError, match="late turn failure"):
+        ba.send_turn(conn, pid, message, now=NOW)
+    assert conn.in_transaction
+    assert ba.get_conversation(conn, pid) == before
+    assert ba.list_bookings(conn) == booked_before
+    assert ba.handoff_queue(conn) == queue_before
+    assert conn.execute("SELECT value FROM caller_work").fetchone()[0] == "keep"
+    conn.execute("DROP TRIGGER fail_turn")
+    ba.send_turn(conn, pid, message, now=NOW)
+    assert ba.get_conversation(conn, pid)["turn_count"] == before["turn_count"] + 2
+    conn.rollback()
+    assert ba.get_conversation(conn, pid) == before
+    assert ba.list_bookings(conn) == booked_before
+    assert ba.handoff_queue(conn) == queue_before
+
+
 def test_conversation_read_is_coherent_across_a_committed_wal_writer(
     conn, settings, monkeypatch,
 ):

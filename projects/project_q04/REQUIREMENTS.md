@@ -49,7 +49,10 @@ see EVIDENCE_MATRIX.md).
     with a gapless per-conversation index and a decision log
     (`state_before`, `state_after`, `action`, `confidence`, masked
     `extracted`, `reason`). A conversation detail read returns state, slots,
-    turn count and transcript from the same database snapshot.
+    turn count and transcript from the same database snapshot. Each turn’s
+    local transcript, slot, state, handoff and booking writes roll back
+    together on a database failure without committing caller-owned work.
+    This does not make a future external booking provider transactional.
 14. **Handoff queue**: escalation packages (reason + detail + masked
     transcript + masked slots) listed newest-first; claim/resolve
     workflow for the human operator.
