@@ -985,3 +985,19 @@ def test_reconciliation_sums_supported_rows_beyond_sqlite_integer_range(conn):
         summary["total_invoiced_cents"] - summary["matched_payments_cents"]
     )
     assert sum(b["outstanding_cents"] for b in aging_report(conn, now=NOW)["buckets"].values()) == 0
+
+
+@pytest.mark.parametrize("text", ["1,2,3.45", "12,34.50", "1200,000", "1$20", "$$120", "120$", "12.3,4"])
+def test_amount_parser_never_repairs_malformed_currency_into_another_number(text):
+    with pytest.raises(ValueError, match="plain decimal"):
+        parse_amount_cents(text)
+
+
+def test_reconciliation_rejects_bad_grouping_without_losing_following_invoice(conn):
+    csv = ('invoice_id,customer,amount,issued_date,due_date\n'
+           'BAD,Fixture,"12,34.50",2026-10-01,2026-10-23\n'
+           'GOOD,Fixture,"$1,234.50",2026-10-01,2026-10-23\n')
+    result = ingest_invoices(conn, csv, now=NOW)
+    assert result["inserted"] == 1
+    assert result["errors"][0]["row"] == 1 and "amount" in result["errors"][0]
+    assert tuple(conn.execute("SELECT invoice_id, amount_cents FROM recon_invoices").fetchone()) == ("GOOD", 123450)
