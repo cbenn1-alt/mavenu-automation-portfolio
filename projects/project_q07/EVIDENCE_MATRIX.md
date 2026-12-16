@@ -61,3 +61,10 @@ test verifies that none of those records change when the restatement fails.
 An input row wider than the header is quarantined without affecting valid
 neighboring rows. The original named columns and unheaded cells are kept
 separately in quarantine, even if the CSV also lacks a required mapped column.
+
+## Unambiguous CSV headers
+
+Reject duplicate column headings and a missing header before recording a
+batch. This prevents a duplicate mapped or unmapped name from silently
+overwriting an earlier source cell. Unique unknown columns retain the
+existing schema-drift handling.
