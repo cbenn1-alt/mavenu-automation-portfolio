@@ -73,6 +73,9 @@ call records** — no telephony integration.
 - FR-6.2 SLA sweep: pending calls with urgency ≥ 0.7 older than 2h are
   escalated (`escalated = 1`) and a notification **stub** row is written
   (`status = 'queued-stub'` — nothing is sent). The sweep is idempotent.
+  Each call's escalation flag, notification stub, and audit row are atomic.
+  A late failure does not undo earlier successful calls or commit a caller
+  transaction.
 - FR-6.3 Ingestion-lag report: when the newest stored event is older than
   6h relative to now, an alert is returned (stub heuristic for a dead feed).
 

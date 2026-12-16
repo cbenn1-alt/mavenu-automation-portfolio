@@ -650,7 +650,7 @@ def sweep_sla(
         if _age_hours(call["missed_at"], now) < sla_hours:
             continue
         now_iso = now.isoformat()
-        with conn:
+        with _missed_call_write(conn):
             claimed = conn.execute(
                 """UPDATE missed_calls SET escalated = 1, updated_at = ?
                    WHERE id = ? AND state = 'pending' AND escalated = 0""",
@@ -674,7 +674,7 @@ def sweep_sla(
             )
             _record_call_event(
                 conn, call["id"], call["public_id"], "call.escalated", "system",
-                to_state="pending", created=now_iso,
+                to_state="pending", created=now_iso, commit=False,
                 detail={"reason": "sla_breach", "sla_hours": sla_hours,
                         "urgency_score": call["urgency_score"]},
             )
