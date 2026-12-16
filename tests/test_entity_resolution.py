@@ -1127,3 +1127,22 @@ def test_manual_proposal_audit_failure_is_atomic(er_conn, monkeypatch, outer_tra
     if outer_transaction:
         conn.rollback()
         assert list(conn.iterdump()) == original
+
+
+def test_default_scorer_keeps_threshold_under_caller_rounding():
+    from decimal import ROUND_UP, getcontext, localcontext
+
+    a = {"name_key": "abcdefghij", "address_norm": "abxxx",
+         "phone_digits": "7015550139", "email_norm": "fixture@example.com"}
+    b = {"name_key": "abcdefghik", "address_norm": "abyyy",
+         "phone_digits": "7015550139", "email_norm": "fixture@example.com"}
+    scorer = er.DeterministicDemoScorer()
+    expected = scorer.score(a, b)
+    assert expected.total == Decimal("0.84")
+    assert er.decide(expected.total) == "review"
+    with localcontext() as caller:
+        caller.rounding = ROUND_UP
+        caller.clear_flags()
+        assert scorer.score(a, b) == expected
+        assert getcontext().rounding == ROUND_UP
+        assert not any(getcontext().flags.values())
