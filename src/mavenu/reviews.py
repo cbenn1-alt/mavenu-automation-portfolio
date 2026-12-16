@@ -639,9 +639,38 @@ def template_sanity() -> dict:
     return {"ok": not problems, "problems": problems}
 
 
+@contextmanager
+def _review_snapshot(conn: sqlite3.Connection):
+    """Pin a deferred read without committing any caller-owned work."""
+    conn.execute("SAVEPOINT review_snapshot")
+    try:
+        yield
+        conn.execute("RELEASE SAVEPOINT review_snapshot")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT review_snapshot")
+            conn.execute("RELEASE SAVEPOINT review_snapshot")
+        raise
+
+
+def dashboard_snapshot(
+    conn: sqlite3.Connection, now: Optional[datetime] = None,
+) -> tuple[dict, dict, int]:
+    """Read SLA counters and queue details at one clock and SQLite snapshot."""
+    now_iso = _now_or(now).isoformat(timespec="seconds")
+    with _review_snapshot(conn):
+        sla = _sla_status(conn, now_iso)
+        summary = _queue_summary(conn, now_iso)
+        total = conn.execute("SELECT COUNT(*) AS n FROM reviews").fetchone()["n"]
+        return sla, summary, total
+
+
 def queue_summary(conn: sqlite3.Connection, now: Optional[datetime] = None) -> dict:
     """Triage queue summary with live SLA status (UTC)."""
-    now_iso = _now_or(now).isoformat(timespec="seconds")
+    return _queue_summary(conn, _now_or(now).isoformat(timespec="seconds"))
+
+
+def _queue_summary(conn: sqlite3.Connection, now_iso: str) -> dict:
     rows = conn.execute(
         """SELECT q.id, q.review_id, q.queue, q.severity, q.status, q.sla_due_at,
                   q.sla_hours, q.claimed_by, q.created_at, r.stars, r.title,
@@ -662,6 +691,11 @@ def queue_summary(conn: sqlite3.Connection, now: Optional[datetime] = None) -> d
 def sla_status(conn: sqlite3.Connection, now: Optional[datetime] = None) -> dict:
     """SLA overview: open, overdue (breached or past due), escalations."""
     now_iso = _now_or(now).isoformat(timespec="seconds")
+    with _review_snapshot(conn):
+        return _sla_status(conn, now_iso)
+
+
+def _sla_status(conn: sqlite3.Connection, now_iso: str) -> dict:
     open_n = conn.execute(
         "SELECT COUNT(*) AS n FROM review_queues WHERE status = 'open'").fetchone()["n"]
     overdue = conn.execute(

@@ -1250,9 +1250,7 @@ class App:
         conn = self._conn()
         try:
             review_service.ensure_lexicons(conn)
-            sla = review_service.sla_status(conn)
-            summary = review_service.queue_summary(conn)
-            n_reviews = conn.execute("SELECT COUNT(*) AS n FROM reviews").fetchone()["n"]
+            sla, summary, n_reviews = review_service.dashboard_snapshot(conn)
         finally:
             conn.close()
         rows = "".join(
@@ -2789,7 +2787,9 @@ style="display:inline"><input type="hidden" name="to_state" value="{s}">
     def p03_reports_page(self):
         conn = self._conn()
         try:
-            summary, aging, backlog = di_service.report_sections(conn)
+            summary = di_service.extraction_summary(conn)
+            aging = di_service.exception_aging(conn)
+            backlog = di_service.review_backlog(conn)
         finally:
             conn.close()
         exc_rows = "".join(
@@ -2871,7 +2871,9 @@ accepted + proposed + rejected + missing == fields total
     def api_di_summary(self):
         conn = self._conn()
         try:
-            summary, aging, backlog = di_service.report_sections(conn)
+            summary = di_service.extraction_summary(conn)
+            aging = di_service.exception_aging(conn)
+            backlog = di_service.review_backlog(conn)
         finally:
             conn.close()
         payload = {k: (str(v) if isinstance(v, Decimal) else v)

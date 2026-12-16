@@ -612,3 +612,55 @@ def test_draft_generation_and_audit_commit_together(conn, nested):
     if nested:
         conn.rollback()
         assert list(conn.iterdump()) == original
+
+
+def test_dashboard_uses_one_snapshot_during_concurrent_resolution(conn):
+    from pathlib import Path
+
+    ingest_event(conn, _event("snapshot-review", stars=1), now=T0)
+    queue_id = conn.execute("SELECT id FROM review_queues").fetchone()[0]
+    database = Path(conn.execute("PRAGMA database_list").fetchone()[2])
+    writer = get_connection(str(database))
+
+    class InterleavedRead:
+        resolved = False
+
+        @property
+        def in_transaction(self):
+            return conn.in_transaction
+
+        def execute(self, sql, *args):
+            cursor = conn.execute(sql, *args)
+            if "status = 'open'" in sql and "COUNT(*)" in sql and not self.resolved:
+                self.resolved = True
+                resolve_queue(writer, queue_id, "synthetic operator")
+                ingest_event(writer, _event("later-reviewed", stars=5), now=T0)
+            return cursor
+
+    try:
+        reader = InterleavedRead()
+        moment = T0 + timedelta(days=3)
+        sla, queues, n_reviews = reviews.dashboard_snapshot(reader, now=moment)
+        assert reader.resolved
+        assert n_reviews == 1
+        assert reviews.dashboard_snapshot(conn, now=moment)[2] == 2
+        assert (sla["open"], sla["overdue"]) == (1, 1)
+        assert sla["as_of_utc"] == moment.isoformat()
+        assert sla["by_severity"][0]["status"] == queues["queues"][0]["status"] == "open"
+        assert queues["queues"][0]["overdue"] == 1
+        assert not conn.in_transaction
+        assert sla_status(conn, now=moment)["open"] == 0
+        assert queue_summary(conn, now=moment)["queues"][0]["status"] == "resolved"
+    finally:
+        writer.close()
+
+
+def test_dashboard_does_not_commit_caller_owned_work(conn):
+    conn.execute("BEGIN")
+    ingest_event(conn, _event("caller-review", stars=1), now=T0)
+    sla, queues, n_reviews = reviews.dashboard_snapshot(conn, now=T0)
+    assert sla["open"] == len(queues["queues"]) == n_reviews == 1
+    assert conn.in_transaction
+    conn.rollback()
+    sla, queues, n_reviews = reviews.dashboard_snapshot(conn, now=T0)
+    assert sla["open"] == len(queues["queues"]) == n_reviews == 0

@@ -67,3 +67,12 @@ A synthetic SLA sweep makes its status changes, escalations, and database audit
 events in one write scope. Human queue resolution also saves its state and
 database event together. Late audit failures leave the prior status and any
 caller-owned work intact; the sweep retry does not duplicate breaches.
+
+### Dashboard reporting snapshot
+
+The dashboard reads all SLA counters and the queue using one deferred SQLite
+snapshot and one UTC as-of time. The standalone SLA report also uses a
+consistent snapshot. Synthetic tests verify consistency across a committed
+concurrent queue resolution and preserve caller-owned transaction boundaries.
+
+The dashboard total review count is read inside that same snapshot.
