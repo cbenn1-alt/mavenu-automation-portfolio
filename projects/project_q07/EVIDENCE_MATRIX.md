@@ -88,3 +88,9 @@ An import saves its batch, staged and quarantined rows, alerts, and audit
 records together. A late audit failure leaves no partial import and allows
 the same batch label to be retried. A caller-owned transaction stays open
 and continues to control commit or rollback.
+
+## Atomic KPI refresh
+
+The browser and API refresh actions save the location and portfolio
+calculations, lineage, and audit records together. A late portfolio audit
+failure rolls back the location changes, and a fresh request can succeed.

@@ -335,3 +335,47 @@ def test_valid_quoted_csv_preserves_delimiters_and_multiline_cells(api_seed):
         assert json.loads(entry["raw_json"])["sample_values"] == ["line 1\r\nline 2"]
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("browser_form", [False, True])
+def test_compute_refresh_rolls_back_location_values_when_rollup_fails(
+    api_seed, monkeypatch, browser_form,
+):
+    status, _, _ = post_json(api_seed, "/api/kpi/upload", {
+        "location_code": "north", "period": PERIOD, "csv": NORTH_CSV,
+    })
+    assert status == 200
+    conn = api_seed._conn()
+    record_event = kp._record_event
+
+    def request_refresh():
+        if browser_form:
+            return wsgi_call(
+                api_seed, "POST", "/project_q07/compute",
+                body=f"period={PERIOD}".encode(),
+                content_type="application/x-www-form-urlencoded",
+            )
+        return post_json(api_seed, "/api/kpi/compute", {"period": PERIOD})
+
+    def fail_rollup(connection, entity_type, entity_id, event_type, actor, detail, clock):
+        if event_type == "kpi_value.computed" and detail["location_id"] is None:
+            raise ValueError("synthetic rollup audit failure")
+        return record_event(connection, entity_type, entity_id, event_type, actor, detail, clock)
+
+    try:
+        before = list(conn.iterdump())
+        with monkeypatch.context() as patch:
+            patch.setattr(kp, "_record_event", fail_rollup)
+            status, _, body = request_refresh()
+        assert status == 422, body
+        assert list(conn.iterdump()) == before
+        status, _, body = request_refresh()
+        assert status == (303 if browser_form else 200), body
+        rows = kp.dashboard_values(conn, PERIOD)
+        revenue = {
+            row["location_code"]: row["value"]
+            for row in rows if row["kpi_name"] == "revenue"
+        }
+        assert revenue == {"north": "725.50", "south": "0.00", None: "725.50"}
+    finally:
+        conn.close()
