@@ -44,3 +44,27 @@ describe the fixture, not the real world.
   notes; a human reviewer owns the judgment.
 - Performance numbers are fixture-labeled estimates, never real-world
   measurements — README + TEST_RESULTS.md disclaimers.
+
+### Override persistence
+
+Each override and its database audit event share one SQLite savepoint. A failed
+audit insert leaves the previous pins untouched and does not commit or discard
+caller-owned work. The synthetic regression checks standalone and nested
+failures, retry, durable audit evidence, and caller rollback.
+
+### Solver run persistence
+
+A solver run reads jobs, technicians, and pins in the same SQLite savepoint
+that persists its assignments, infeasibility diagnostics, and completion
+event. A concurrent write that invalidates the snapshot can require a retry. A late audit failure leaves prior
+plans and caller-owned work intact. Synthetic tests cover standalone and nested
+failures, retry, and caller rollback. Solver policy and response fields are
+unchanged.
+
+### Job and technician intake persistence
+
+Each normalized job or technician and its created event share one SQLite write
+scope. A late audit failure leaves no partial entity or audit, without committing
+caller-owned work. Natural-key replay returns the existing identity and creates
+no duplicate record or event; the key-specific insert avoids a standalone
+read-before-insert race. A stale caller-owned snapshot can still require retry.

@@ -4,12 +4,13 @@ All fixtures are synthetic: invented tech names, a fictional 4x4 zone
 grid, generated jobs. Nothing here is real dispatch data.
 """
 import json
+import sqlite3
 
 import pytest
 
 from mavenu import dispatch as d
 from mavenu import dispatch_model as dm
-from mavenu.db import rollback_migration, run_migrations, applied_migrations
+from mavenu.db import rollback_migration, run_migrations, applied_migrations, get_connection
 from mavenu.dispatch import (
     DispatchError,
     GreedyLocalImprovementPolicy,
@@ -340,6 +341,67 @@ def test_zero_violations_across_large_synthetic_run():
 # Persistence: CRUD, runs, overrides, audit
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize(("create", "make_input", "table", "event"), [
+    (create_tech, _tech, "dispatch_techs", "tech.created"),
+    (create_job, _job, "dispatch_jobs", "job.created"),
+])
+def test_create_entity_rolls_back_if_its_audit_fails(conn, create, make_input, table, event):
+    conn.execute("CREATE TABLE caller_work(value TEXT)")
+    conn.execute("INSERT INTO caller_work VALUES ('keep')")
+    raw = make_input("atomic-new")
+    conn.execute(f"""
+        CREATE TEMP TRIGGER fail_intake_event BEFORE INSERT ON dispatch_events
+        WHEN NEW.event_type = '{event}'
+        BEGIN SELECT RAISE(ABORT, 'intake audit unavailable'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="intake audit unavailable"):
+        create(conn, raw, actor="test")
+    assert conn.in_transaction
+    assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    assert conn.execute("SELECT value FROM caller_work").fetchone()[0] == "keep"
+    conn.execute("DROP TRIGGER fail_intake_event")
+    added = create(conn, raw, actor="test")
+    again = create(conn, raw, actor="test")
+    assert added["replayed"] is False and again == {**added, "replayed": True}
+    assert conn.execute("SELECT COUNT(*) FROM dispatch_events").fetchone()[0] == 1
+    conn.rollback()
+    assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM dispatch_events").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize(("create", "first", "later", "table", "field", "expected"), [
+    (create_tech, _tech("overlap-tech", name="First Tech"),
+     _tech("overlap-tech", name="Second Tech"), "dispatch_techs", "name", "First Tech"),
+    (create_job, _job("overlap-job", zone="A1"),
+     _job("overlap-job", zone="B1"), "dispatch_jobs", "zone", "A1"),
+])
+def test_overlapping_dispatch_intake_preserves_first_committed_record(
+    conn, settings, create, first, later, table, field, expected,
+):
+    assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    winner = None
+
+    class InterleavedConnection:
+        def __getattr__(self, name):
+            return getattr(conn, name)
+
+        def execute(self, sql, params=()):
+            nonlocal winner
+            if winner is None and sql.lstrip().startswith(f"INSERT INTO {table}"):
+                other = get_connection(settings.db_path)
+                try:
+                    winner = create(other, first, actor="first")
+                finally:
+                    other.close()
+            return conn.execute(sql, params)
+
+    loser = create(InterleavedConnection(), later, actor="later")
+    assert winner is not None and winner["replayed"] is False
+    assert loser == {**winner, "replayed": True}
+    assert conn.execute(f"SELECT {field} FROM {table}").fetchone()[0] == expected
+    assert [row["actor"] for row in conn.execute("SELECT actor FROM dispatch_events")] == ["first"]
+
+
 def test_create_tech_and_job_idempotent(conn):
     r1 = create_tech(conn, _tech("t1"), actor="test")
     r2 = create_tech(conn, _tech("t1"), actor="test")
@@ -525,3 +587,73 @@ def test_migration_012_down_step_rolls_back_for_real(conn):
     tables = {r["name"] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     assert "dispatch_runs" in tables
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_override_and_audit_are_atomic(conn, nested):
+    import sqlite3
+
+    create_tech(conn, _tech("atomic-tech"), actor="test")
+    create_job(conn, _job("atomic-job"), actor="test")
+    conn.commit()
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_override_audit BEFORE INSERT ON dispatch_events
+        WHEN NEW.event_type = 'override.recorded'
+        BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("UPDATE dispatch_techs SET name = 'caller-owned'")
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic audit failure"):
+        record_override(conn, "atomic-job", "atomic-tech", "pin", "Synthetic test pin.")
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+    conn.execute("DROP TRIGGER fail_override_audit")
+    record_override(conn, "atomic-job", "atomic-tech", "pin", "Synthetic test pin.")
+    assert d.current_pins(conn) == {"atomic-job": "atomic-tech"}
+    assert conn.execute("SELECT COUNT(*) FROM dispatch_events WHERE event_type = 'override.recorded'").fetchone()[0] == 1
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_solver_run_and_audit_are_atomic(conn, nested):
+    import sqlite3
+
+    create_tech(conn, _tech("atomic-tech"), actor="test")
+    create_job(conn, _job("atomic-job"), actor="test")
+    create_job(conn, _job("diagnostic-job", skill="plumbing"), actor="test")
+    prior = run_solver(conn, actor="test")
+    assert prior["assigned"] == prior["infeasible"] == 1
+    conn.commit()
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_run_audit BEFORE INSERT ON dispatch_events
+        WHEN NEW.event_type = 'run.completed'
+        BEGIN SELECT RAISE(ABORT, 'synthetic run audit failure'); END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("UPDATE dispatch_techs SET name = 'caller-owned'")
+    before = list(conn.iterdump())
+    baseline = d.run_detail(conn, prior["run_id"])
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic run audit failure"):
+        run_solver(conn, actor="test")
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+    assert d.latest_run_id(conn) == prior["run_id"]
+    assert d.run_detail(conn, prior["run_id"]) == baseline
+    conn.execute("DROP TRIGGER fail_run_audit")
+    retry = run_solver(conn, actor="test")
+    assert retry.keys() == prior.keys()
+    assert retry["assigned"] == retry["infeasible"] == 1
+    assert conn.execute(
+        "SELECT COUNT(*) FROM dispatch_events WHERE event_type = 'run.completed' AND run_id = ?",
+        (retry["run_id"],),
+    ).fetchone()[0] == 1
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
