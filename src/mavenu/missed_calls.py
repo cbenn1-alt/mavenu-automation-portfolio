@@ -372,11 +372,25 @@ def _ingest_csv(
 ) -> dict:
     ingest_row = _ingest_event if atomic else ingest_event
     scorer = scorer or DeterministicDemoScorer()
-    reader = csv.DictReader(io.StringIO(text or ""))
+    reader = csv.reader(io.StringIO(text or "", newline=""))
     accepted, duplicates = 0, 0
     errors: list[dict] = []
     first_row_public_id: Optional[str] = None
-    for lineno, row in enumerate(reader, start=2):
+    header = next(reader, None)
+    if header and (any(not name.strip() for name in header) or len(header) != len(set(header))):
+        errors.append({"row": 1, "fields": {"header": "CSV column names must be nonblank and unique."}})
+        header = None
+    while header is not None:
+        lineno = reader.line_num + 1
+        cells = next(reader, None)
+        if cells is None:
+            break
+        if not cells:
+            continue
+        if len(cells) > len(header):
+            errors.append({"row": lineno, "fields": {"columns": "Surplus CSV cells."}})
+            continue
+        row = dict(zip(header, cells))
         try:
             result = ingest_row(
                 conn, row, source=source, actor=actor, scorer=scorer, now=now
