@@ -153,3 +153,8 @@ form values. Stored values and JSON API responses are unchanged.
 The browser reads aging, win/loss, and follow-up effectiveness from one deferred
 SQLite snapshot. Standalone win/loss summaries and their decline reason counts
 also share a snapshot. Report reads do not commit a caller transaction.
+
+In browser outbox and estimate detail, the terminal storage state is labeled
+“Suppressed” only when the same estimate and outbox row have a matching durable
+suppression event and no recorded adapter attempt. Legacy failures remain
+labeled as failures. Storage and JSON continue to use the existing status.
