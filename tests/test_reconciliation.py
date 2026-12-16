@@ -851,3 +851,25 @@ PAY-COLLISION,INV-100,Fixture Payer,100.00,2026-10-23,INV100
     assert {c["invoice_id"] for c in reviews[0]["detail"]["candidates"]} == {"INV-100", "INV100"}
     run_match(conn, actor="test", now=NOW)
     assert len([exc for exc in list_exceptions(conn) if exc["kind"] == "review_candidate"]) == 1
+
+
+@pytest.mark.parametrize("review_limit", [1, 3])
+def test_tied_best_fuzzy_candidates_are_not_auto_assigned(conn, review_limit):
+    invoices = """invoice_id,customer,amount,issued_date,due_date
+INV-101,North Fixture,100.00,2026-10-01,2026-10-23
+INV-102,South Fixture,100.00,2026-10-01,2026-10-23
+"""
+    payments = """payment_id,invoice_ref,customer,amount,paid_date,note
+PAY-TIE,,Fixture Payer,100.00,2026-10-23,
+"""
+    assert ingest_invoices(conn, invoices, now=NOW)["inserted"] == 2
+    assert ingest_payments(conn, payments, now=NOW)["inserted"] == 1
+    result = run_match(conn, actor="test", now=NOW, config=MatchConfig(review_candidates=review_limit))
+    assert result["exact_matches"] == result["fuzzy_matches"] == 0
+    assert result["review_routed"] == 1
+    reviews = list_exceptions(conn, kind="review_candidate")
+    assert len(reviews) == 1
+    assert reviews[0]["detail"]["reason"] == "tied_best_score"
+    assert reviews[0]["detail"]["tied_best_candidates"] == 2
+    assert {c["invoice_id"] for c in reviews[0]["detail"]["candidates"]} == {"INV-101", "INV-102"}
+    assert {c["score"] for c in reviews[0]["detail"]["candidates"]} == {"0.80"}
