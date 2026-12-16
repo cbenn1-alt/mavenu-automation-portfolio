@@ -72,3 +72,10 @@ transaction continues to control the final commit.
 Header whitespace is trimmed consistently for validation and row reads.
 Duplicate names after trimming reject the source before any database writes,
 so a valid contact field cannot silently disappear or overwrite another.
+
+## Stable source attribution
+
+An import resolves its source by the unique label, even after unrelated
+inserts on the same connection. A repeated file adds zero contacts; an
+extended file preserves attribution and audit linkage for its new row. This
+does not rewrite historical rows or change the existing source-row policy.

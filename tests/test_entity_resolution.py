@@ -919,3 +919,36 @@ def test_ingest_rejects_duplicate_trimmed_headers_before_writing(conn):
     with pytest.raises(ValueError, match="duplicate"):
         er.ingest_source(conn, label="ambiguous", source_kind="spreadsheet", csv_text=csv_text)
     assert list(conn.iterdump()) == before
+
+
+def test_replaying_source_after_unrelated_insert_preserves_row_ownership(conn):
+    original = make_csv(A_ROWS[:2])
+    er.ingest_source(conn, label="first", source_kind="spreadsheet", csv_text=original)
+    er.ingest_source(conn, label="second", source_kind="form", csv_text=make_csv(B_ROWS[:1]))
+    query = ("SELECT s.label, c.source_row, c.raw_name FROM er_contacts c "
+             "JOIN er_sources s ON s.id = c.source_id ORDER BY s.label, c.source_row")
+    before = [tuple(row) for row in conn.execute(query)]
+
+    replay = er.ingest_source(conn, label="first", source_kind="spreadsheet", csv_text=original)
+
+    assert (replay["inserted"], replay["skipped_idempotent"]) == (0, 2)
+    assert [tuple(row) for row in conn.execute(query)] == before
+
+
+def test_extended_source_appends_and_audits_under_the_original_label(conn):
+    er.ingest_source(conn, label="first", source_kind="spreadsheet", csv_text=make_csv(A_ROWS[:1]))
+    er.ingest_source(conn, label="second", source_kind="form", csv_text=make_csv(B_ROWS[:1]))
+
+    result = er.ingest_source(
+        conn, label="first", source_kind="spreadsheet", csv_text=make_csv(A_ROWS[:2]),
+    )
+
+    assert (result["inserted"], result["skipped_idempotent"]) == (1, 1)
+    row = conn.execute(
+        """SELECT s.label, c.raw_name, e.detail_json
+           FROM er_contacts c JOIN er_sources s ON s.id = c.source_id
+           JOIN er_events e ON e.entity_type = 'contact' AND e.entity_id = c.id
+           WHERE c.source_row = 2 AND e.event_type = 'contact.ingested'"""
+    ).fetchone()
+    assert (row["label"], row["raw_name"]) == ("first", A_ROWS[1][0])
+    assert json.loads(row["detail_json"]) == {"source": "first", "source_row": 2}

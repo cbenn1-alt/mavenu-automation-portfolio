@@ -300,14 +300,19 @@ def ingest_source(
         raise ValueError(f"CSV is missing required columns: {', '.join(missing)}")
     reader.fieldnames = headers
 
-    cur = conn.execute(
-        "INSERT OR IGNORE INTO er_sources (label, source_kind, ingested_at) "
-        "VALUES (?, ?, ?)",
+    conn.execute(
+        "INSERT INTO er_sources (label, source_kind, ingested_at) "
+        "VALUES (?, ?, ?) ON CONFLICT(label) DO NOTHING",
         (label, source_kind, moment.isoformat(timespec="seconds")),
     )
-    source_id = cur.lastrowid or conn.execute(
+    # SQLite leaves lastrowid unchanged on a no-op insert, so identify the
+    # source by its unique label rather than connection history.
+    source = conn.execute(
         "SELECT id FROM er_sources WHERE label = ?", (label,)
-    ).fetchone()["id"]
+    ).fetchone()
+    if source is None:
+        raise RuntimeError("Contact source not found after insertion")
+    source_id = source["id"]
 
     inserted = 0
     skipped_idempotent = 0
