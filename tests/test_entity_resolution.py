@@ -901,3 +901,21 @@ def test_resolution_proposal_audit_failure_rolls_back_the_run(conn, monkeypatch)
         er.run_resolution(conn, actor="test")
     assert list(conn.iterdump()) == before
     assert not conn.in_transaction
+
+
+def test_ingest_reads_values_under_trimmed_header_names(conn):
+    csv_text = (" name , phone ,email,address,zip,notes\n"
+                "Fixture Account,7015550139,,,,\n")
+    result = er.ingest_source(conn, label="spaced", source_kind="spreadsheet", csv_text=csv_text)
+    assert result["inserted"] == 1
+    row = conn.execute("SELECT raw_name, raw_phone FROM er_contacts").fetchone()
+    assert tuple(row) == ("Fixture Account", "7015550139")
+
+
+def test_ingest_rejects_duplicate_trimmed_headers_before_writing(conn):
+    csv_text = (" name ,name,phone,email,address,zip,notes\n"
+                "First Fixture,Second Fixture,7015550139,,,,\n")
+    before = list(conn.iterdump())
+    with pytest.raises(ValueError, match="duplicate"):
+        er.ingest_source(conn, label="ambiguous", source_kind="spreadsheet", csv_text=csv_text)
+    assert list(conn.iterdump()) == before

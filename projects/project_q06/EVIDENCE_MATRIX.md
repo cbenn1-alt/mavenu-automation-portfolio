@@ -66,3 +66,9 @@ A scoring or proposal-audit failure rolls back normalization, blocks, pairs,
 scores, proposals and the run record together. A successful run still only
 proposes merges; confirmation remains a separate human decision. A caller
 transaction continues to control the final commit.
+
+## Normalized contact CSV headers
+
+Header whitespace is trimmed consistently for validation and row reads.
+Duplicate names after trimming reject the source before any database writes,
+so a valid contact field cannot silently disappear or overwrite another.
