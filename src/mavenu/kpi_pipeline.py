@@ -258,23 +258,39 @@ def ingest_csv(
     if not label:
         label = "csv:" + hashlib.sha256(
             (csv_text or "").encode("utf-8")).hexdigest()[:16]
-    existing = conn.execute(
-        "SELECT id FROM kpi_ingests "
-        "WHERE location_id = ? AND period = ? AND label = ?",
-        (location_id, period, label),
-    ).fetchone()
+    batch_key = (location_id, period, label)
+    find_batch = ("SELECT id FROM kpi_ingests "
+                  "WHERE location_id = ? AND period = ? AND label = ?")
+    existing = conn.execute(find_batch, batch_key).fetchone()
+    if existing is None:
+        now = clock()
+        owns_transaction = not conn.in_transaction
+        try:
+            cur = conn.execute(
+                """INSERT INTO kpi_ingests
+                   (location_id, period, label, actor, created_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(location_id, period, label) DO NOTHING""",
+                (*batch_key, actor, now),
+            )
+        except sqlite3.Error:
+            if owns_transaction and conn.in_transaction:
+                conn.rollback()
+            raise
+        if cur.rowcount == 0:
+            # Another connection won after the initial lookup. Release any
+            # write transaction opened by the no-op, not a caller's transaction.
+            try:
+                existing = conn.execute(find_batch, batch_key).fetchone()
+                if existing is None:
+                    raise KpiPipelineError("Existing batch not found after ingest conflict")
+            finally:
+                if owns_transaction:
+                    conn.rollback()
     if existing is not None:
-        # Same batch already ingested: no-op, nothing duplicates.
         return {"staged": 0, "quarantined": 0, "alerts": 0,
                 "quarantine_reasons": [], "schema_map_id": map_id,
                 "ingest_id": existing["id"], "deduped": True}
-    now = clock()
-    cur = conn.execute(
-        """INSERT INTO kpi_ingests
-           (location_id, period, label, actor, created_at)
-           VALUES (?, ?, ?, ?, ?)""",
-        (location_id, period, label, actor, now),
-    )
     ingest_id = cur.lastrowid
     mapped_columns = set(schema_map.values())
 
