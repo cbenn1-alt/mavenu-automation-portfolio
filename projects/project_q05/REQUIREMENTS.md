@@ -18,7 +18,7 @@
 | R10 | Partial-payment handling: invoice coverage computed as sum of matched payments; balances and overpayments reported as exceptions | Implemented, Tested |
 | R11 | Duplicate-payment protection: within-batch repeats raise a visible exception and are not double-counted; re-ingest produces zero duplicate matches | Implemented, Tested |
 | R12 | Aging report (current / 1–30 / 31–60 / 61–90 / 90+ days) whose bucket totals sum to the outstanding total | Implemented, Tested |
-| R13 | Reconciliation summary where **every total reconciles to source rows**; identity `outstanding − overpaid == invoiced − matched-paid` verified | Implemented, Tested |
+| R13 | Reconciliation summary where **every total reconciles to source rows** from one read snapshot; identity `outstanding − overpaid == invoiced − matched-paid` verified | Implemented, Tested |
 | R14 | Exception aging by age since creation | Implemented, Tested |
 | R15 | Money math in Decimal only; float is never used for amounts; cents conversions are exact regardless of caller Decimal settings | Implemented, Tested |
 | R16 | No real financial data anywhere: all fixtures, demos, and amounts are synthetic | Implemented, Tested |
