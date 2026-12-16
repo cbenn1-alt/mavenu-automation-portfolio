@@ -15,6 +15,7 @@ not a mail server (see cadence.py).
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import sys
 from contextlib import contextmanager
@@ -28,6 +29,7 @@ from .workflow import ESTIMATE_WORKFLOW, InvalidTransition, OPEN_ESTIMATE_STATES
 MAX_NAME_LEN = 120
 MAX_NOTES_LEN = 2000
 MAX_ESTIMATOR_LEN = 80
+MAX_AMOUNT_CENTS = (1 << 63) - 1
 
 # Decline reasons are a closed set so win/loss reporting can group them.
 DECLINE_REASONS = (
@@ -165,15 +167,22 @@ def normalize_estimate(raw: Mapping[str, Any]) -> dict:
     elif len(estimator) > MAX_ESTIMATOR_LEN:
         errors["estimator"] = f"Must be at most {MAX_ESTIMATOR_LEN} characters."
 
-    amount_cents = raw.get("amount_cents")
+    amount_input = raw.get("amount_cents")
     try:
-        amount_cents = int(amount_cents)
-    except (TypeError, ValueError):
+        if type(amount_input) is int:
+            amount_cents = amount_input
+        elif isinstance(amount_input, str) and re.fullmatch(r"[+-]?[0-9]+", amount_input.strip()):
+            amount_cents = int(amount_input)
+        else:
+            raise ValueError("not an integer amount")
+    except ValueError:
         errors["amount_cents"] = "Must be a positive integer number of cents."
         amount_cents = None
     else:
         if amount_cents <= 0:
             errors["amount_cents"] = "Must be greater than zero."
+        elif amount_cents > MAX_AMOUNT_CENTS:
+            errors["amount_cents"] = f"Must not exceed {MAX_AMOUNT_CENTS} cents."
 
     notes = raw.get("notes", "")
     if notes is None:
@@ -465,7 +474,9 @@ def create_with_idempotency(
 # ---------------------------------------------------------------------------
 
 def format_amount(amount_cents: int) -> str:
-    return f"${amount_cents / 100:,.2f}"
+    whole, cents = divmod(abs(amount_cents), 100)
+    sign = "-" if amount_cents < 0 else ""
+    return f"${sign}{whole:,}.{cents:02d}"
 
 
 def template_context(estimate: Mapping[str, Any]) -> dict:
