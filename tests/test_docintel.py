@@ -10,7 +10,8 @@ from decimal import Decimal
 
 import pytest
 
-from mavenu.db import applied_migrations, rollback_migration, run_migrations
+from mavenu import docintel
+from mavenu.db import applied_migrations, get_connection, rollback_migration, run_migrations
 from mavenu.docintel import (
     ACCEPT_THRESHOLD,
     doc_history,
@@ -279,6 +280,33 @@ def test_ingest_json_reports_non_object_rows_and_keeps_valid_documents(conn):
     assert get_document(conn, DOCS[1]["doc_id"])["state"] == "ingested"
     stats = conn.execute("SELECT stats_json FROM docintel_runs").fetchone()[0]
     assert json.loads(stats) == result
+
+
+def test_overlapping_import_of_same_doc_id_keeps_first_committed_content(
+    settings, conn, monkeypatch,
+):
+    assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    insert = docintel._insert_document
+
+    def interleave(writer, doc_id, *args):
+        if writer is conn:
+            other = get_connection(settings.db_path)
+            try:
+                winner = ingest_text(other, doc_id, "invoice", "winning text", now=NOW)
+                assert winner["inserted"] == 1
+            finally:
+                other.close()
+        return insert(writer, doc_id, *args)
+
+    monkeypatch.setattr(docintel, "_insert_document", interleave)
+    result = ingest_text(conn, "DOC-RACE-001", "invoice", "losing text", now=NOW)
+    assert result["inserted"] == 0 and result["skipped_idempotent"] == 1
+    rows = conn.execute("SELECT source_text FROM docintel_documents").fetchall()
+    assert [row[0] for row in rows] == ["winning text"]
+    assert not list_exceptions(conn)
+    runs = conn.execute("SELECT stats_json FROM docintel_runs ORDER BY id").fetchall()
+    assert len(runs) == 2
+    assert json.loads(runs[1][0]) == result
 
 
 def test_ingest_reingest_is_idempotent(conn):
