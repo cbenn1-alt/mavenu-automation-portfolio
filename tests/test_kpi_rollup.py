@@ -564,3 +564,33 @@ def test_rollup_results_do_not_depend_on_callers_decimal_context(seeded):
         assert (caller.prec, caller.rounding, caller.traps[Inexact]) == (
             5, ROUND_UP, True,
         )
+
+
+@pytest.mark.parametrize("outer_transaction", [False, True])
+def test_restatement_rolls_back_values_lineage_and_audit_on_late_failure(
+    ingested, monkeypatch, outer_transaction,
+):
+    conn = ingested
+    for code in ("north", "south", "west"):
+        kp.compute_location_kpis(conn, code, PERIOD)
+    kp.compute_rollup(conn, PERIOD)
+    kpi_defs.update_definition(
+        conn, "gross_margin", "v2", *kpi_defs.V2_GROSS_MARGIN_DOC, actor="tester",
+    )
+    if outer_transaction:
+        conn.execute("BEGIN")
+    before = list(conn.iterdump())
+    record_event = kp._record_event
+
+    def record_with_failure(connection, entity_type, entity_id, event_type,
+                            actor, detail, clock):
+        if event_type == "kpi_value.computed" and detail["location_id"] is None:
+            raise RuntimeError("synthetic rollup audit failure")
+        return record_event(connection, entity_type, entity_id, event_type,
+                            actor, detail, clock)
+
+    monkeypatch.setattr(kp, "_record_event", record_with_failure)
+    with pytest.raises(RuntimeError, match="synthetic rollup audit failure"):
+        kp.restate_period(conn, PERIOD, reason="fixture recomputation")
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is outer_transaction

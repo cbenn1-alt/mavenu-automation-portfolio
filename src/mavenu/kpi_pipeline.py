@@ -513,7 +513,6 @@ def _store_values(
                               "value": None if value is None else str(value)},
                       clock)
         value_ids.append(value_id)
-    conn.commit()
     return value_ids
 
 
@@ -531,14 +530,9 @@ def compute_location_kpis(
     if row is None:
         raise KpiPipelineError(f"Unknown location {location_code!r}")
     location_id = row["id"]
-    definitions = kpi_defs.get_current_definitions(conn)
-    rows = _staged_rows(conn, period, location_id)
-    values = kpi_defs.compute_all(rows, definitions)
-    agg = kpi_defs.aggregate(rows)
-    _store_values(conn, period, location_id, values, definitions,
-                  _agg_inputs(agg), [r["staging_id"] for r in rows],
-                  actor, clock)
-    return {n: (None if v is None else str(v)) for n, v in values.items()}
+    result = _compute_scope(conn, period, location_id, actor, clock)
+    conn.commit()
+    return result
 
 
 def compute_rollup(
@@ -552,11 +546,21 @@ def compute_rollup(
     consolidated number traces to its source rows via kpi_lineage.
     """
     period = _reporting_period(period)
+    result = _compute_scope(conn, period, None, actor, clock)
+    conn.commit()
+    return result
+
+
+def _compute_scope(
+    conn: sqlite3.Connection, period: str, location_id: Optional[int],
+    actor: str, clock: Callable[[], str],
+) -> dict[str, Optional[str]]:
+    """Compute and write one scope; the caller owns the transaction."""
     definitions = kpi_defs.get_current_definitions(conn)
-    rows = _staged_rows(conn, period, None)
+    rows = _staged_rows(conn, period, location_id)
     values = kpi_defs.compute_all(rows, definitions)
     agg = kpi_defs.aggregate(rows)
-    _store_values(conn, period, None, values, definitions,
+    _store_values(conn, period, location_id, values, definitions,
                   _agg_inputs(agg), [r["staging_id"] for r in rows],
                   actor, clock)
     return {n: (None if v is None else str(v)) for n, v in values.items()}
@@ -620,6 +624,23 @@ def restate_period(
     reason = (reason or "").strip()
     if not reason:
         raise KpiPipelineError("restatement reason is required")
+    # Include old-value supersession, all new values, lineage and audit writes.
+    # An outer transaction (if any) remains under the caller's control.
+    conn.execute("SAVEPOINT kpi_restatement")
+    try:
+        result = _apply_restatement(conn, period, reason, actor, clock)
+        conn.execute("RELEASE SAVEPOINT kpi_restatement")
+    except BaseException:
+        conn.execute("ROLLBACK TO SAVEPOINT kpi_restatement")
+        conn.execute("RELEASE SAVEPOINT kpi_restatement")
+        raise
+    return result
+
+
+def _apply_restatement(
+    conn: sqlite3.Connection, period: str, reason: str,
+    actor: str, clock: Callable[[], str],
+) -> dict:
     current_defs = kpi_defs.get_current_definitions(conn)
     restatements = 0
     # Supersede current values computed under an older definition version.
@@ -653,22 +674,18 @@ def restate_period(
                            "old_definition_id": old["definition_id"],
                            "new_definition_id": new_def.id}, clock)
             restatements += 1
-    conn.commit()
     # Recompute: every location that has staged rows, plus the rollup.
-    location_ids = [r["location_id"] for r in conn.execute(
-        "SELECT DISTINCT location_id FROM kpi_staging WHERE period = ?",
+    locations = conn.execute(
+        """SELECT DISTINCT l.id, l.code
+           FROM kpi_locations l JOIN kpi_staging s ON s.location_id = l.id
+           WHERE s.period = ? ORDER BY l.id""",
         (period,),
-    )]
-    codes = {
-        r["code"]: r["id"] for r in conn.execute("SELECT id, code FROM kpi_locations")
+    ).fetchall()
+    recomputed = {
+        loc["code"]: _compute_scope(conn, period, loc["id"], actor, clock)
+        for loc in locations
     }
-    recomputed: dict[str, dict[str, Optional[str]]] = {}
-    for code, lid in codes.items():
-        if lid in location_ids:
-            recomputed[code] = compute_location_kpis(
-                conn, code, period, actor=actor, clock=clock)
-    recomputed["__rollup__"] = compute_rollup(conn, period, actor=actor,
-                                              clock=clock)
+    recomputed["__rollup__"] = _compute_scope(conn, period, None, actor, clock)
     return {"restatements": restatements, "recomputed": recomputed}
 
 
@@ -761,6 +778,7 @@ def _record_event(
     event_type: str, actor: str, detail: dict,
     clock: Callable[[], str] = utcnow_iso,
 ) -> int:
+    """Write the audit row inside the caller-owned transaction."""
     cur = conn.execute(
         """INSERT INTO kpi_events
            (entity_type, entity_id, event_type, actor, detail_json, created_at)
@@ -768,5 +786,4 @@ def _record_event(
         (entity_type, entity_id, event_type, actor,
          json.dumps(detail, sort_keys=True), clock()),
     )
-    conn.commit()
     return cur.lastrowid

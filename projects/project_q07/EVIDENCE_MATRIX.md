@@ -49,3 +49,9 @@ different caller context. This does not extend supported numeric input ranges.
 Ingest, location and portfolio computations, and restatements require a
 calendar month in ASCII YYYY-MM (year 0001–9999). Surrounding whitespace
 is trimmed. Invalid months are rejected before any KPI state changes.
+
+## Atomic restatements
+
+A restatement commits supersession, recalculated location and portfolio
+values, lineage, and audit events together. The synthetic late-write failure
+test verifies that none of those records change when the restatement fails.
