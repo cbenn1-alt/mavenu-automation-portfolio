@@ -10,7 +10,7 @@
 | R2 | Schema validation with **row-level error reporting**: a bad row is recorded with its 1-based row number and reason; it never aborts the batch | Implemented, Tested |
 | R3 | Sanitize CSV-formula cells on ingest (cells starting `=`, `+`, `-`, `@` neutralized with a leading `'`) and document the control | Implemented, Tested |
 | R4 | Idempotent ingest: re-ingesting the same CSV inserts zero new rows (natural keys `invoice_id` / `payment_id`); accepted rows, duplicate exceptions, and the run record commit together | Implemented, Tested |
-| R5 | Exact matching pass: match on invoice ID (normalized), with **every match explained** | Implemented, Tested |
+| R5 | Exact matching pass: match on a unique normalized invoice ID, with **every match explained**; ambiguous IDs go to human review | Implemented, Tested |
 | R6 | Fuzzy fallback pass: score candidates by amount (± tolerance), date window, and ID overlap; auto-match only at/above a documented threshold; **every match explained** | Implemented, Tested |
 | R7 | Below-threshold candidates are **never silently auto-matched**: they route to human review with candidate score breakdowns | Implemented, Tested |
 | R8 | Exception queue with kinds `unmatched_invoice`, `unmatched_payment`, `partial_payment`, `overpaid_invoice`, `duplicate_payment`, `review_candidate` — **each with a suggested next action** | Implemented, Tested |
