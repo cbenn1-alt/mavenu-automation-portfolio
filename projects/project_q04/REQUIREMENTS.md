@@ -48,7 +48,8 @@ see EVIDENCE_MATRIX.md).
 13. **Transcript completeness**: every agent and caller turn is logged
     with a gapless per-conversation index and a decision log
     (`state_before`, `state_after`, `action`, `confidence`, masked
-    `extracted`, `reason`).
+    `extracted`, `reason`). A conversation detail read returns state, slots,
+    turn count and transcript from the same database snapshot.
 14. **Handoff queue**: escalation packages (reason + detail + masked
     transcript + masked slots) listed newest-first; claim/resolve
     workflow for the human operator.

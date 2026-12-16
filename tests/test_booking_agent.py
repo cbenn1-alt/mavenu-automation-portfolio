@@ -15,7 +15,7 @@ from mavenu.booking_agent import (
     DemoBookingAdapter,
 )
 from mavenu.dialogue import mask_phone_digits, mask_text
-from mavenu.db import rollback_migration, run_migrations
+from mavenu.db import get_connection, rollback_migration, run_migrations
 from mavenu.dialogue import (
     BOOKED,
     CONFIDENCE_THRESHOLD,
@@ -53,6 +53,34 @@ def run_script(conn, script, adapter=None, policy=None):
             ba.send_turn(conn, pid, msg, now=NOW, adapter=adapter, policy=policy)
         )
     return pid, results
+
+
+def test_conversation_read_is_coherent_across_a_committed_wal_writer(
+    conn, settings, monkeypatch,
+):
+    assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    pid = ba.start_conversation(conn, now=NOW)["public_id"]
+    original = ba.get_conversation(conn, pid)
+    read_slots = ba._filled_slots
+    wrote = False
+
+    def interleave(reader, conversation_id):
+        nonlocal wrote
+        if reader is conn and not wrote:
+            wrote = True
+            writer = get_connection(settings.db_path)
+            try:
+                ba.send_turn(writer, pid, "i need hvac", now=NOW)
+            finally:
+                writer.close()
+        return read_slots(reader, conversation_id)
+
+    monkeypatch.setattr(ba, "_filled_slots", interleave)
+    assert ba.get_conversation(conn, pid) == original
+    newest = ba.get_conversation(conn, pid)
+    assert newest["turn_count"] == len(newest["turns"]) == 3
+    assert newest["slots"]["service"] == "hvac"
+    assert newest["state"] == LOCATION
 
 
 def test_availability_adapter_failure_keeps_transcript_and_hands_off(conn):
