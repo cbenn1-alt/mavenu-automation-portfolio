@@ -55,3 +55,9 @@ is trimmed. Invalid months are rejected before any KPI state changes.
 A restatement commits supersession, recalculated location and portfolio
 values, lineage, and audit events together. The synthetic late-write failure
 test verifies that none of those records change when the restatement fails.
+
+## Surplus CSV cells
+
+An input row wider than the header is quarantined without affecting valid
+neighboring rows. The original named columns and unheaded cells are kept
+separately in quarantine, even if the CSV also lacks a required mapped column.

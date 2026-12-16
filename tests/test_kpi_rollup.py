@@ -594,3 +594,31 @@ def test_restatement_rolls_back_values_lineage_and_audit_on_late_failure(
         kp.restate_period(conn, PERIOD, reason="fixture recomputation")
     assert list(conn.iterdump()) == before
     assert conn.in_transaction is outer_transaction
+
+
+@pytest.mark.parametrize("extra_csv,extra_cells", [
+    ("unexpected,extra", ["unexpected", "extra"]), ("", [""]),
+])
+def test_surplus_csv_cells_are_quarantined_without_losing_neighbor(
+    seeded, extra_csv, extra_cells,
+):
+    csv_text = (NORTH_CSV.splitlines()[0] + "\n"
+                f"bad,2026-09-03,20.00,5.00,N,1.0,{extra_csv}\n"
+                "good,2026-09-03,30.00,5.00,N,1.0\n")
+    stats = kp.ingest_csv(seeded, "north", PERIOD, csv_text, actor="tester")
+    assert (stats["staged"], stats["quarantined"]) == (1, 1)
+    entry, = kp.list_quarantine(seeded, period=PERIOD)
+    assert entry["reason"] == "unexpected_extra_cells"
+    raw = json.loads(entry["raw_json"])
+    assert raw["extra_cells"] == extra_cells
+    assert raw["columns"]["ticket_id"] == "bad"
+    assert kp.compute_rollup(seeded, PERIOD)["revenue"] == "30.00"
+
+def test_surplus_csv_cells_retained_when_mapped_header_is_missing(seeded):
+    csv_text = ("ticket_id,date,rev_usd,cost_usd,callback_flag\n"
+                "bad,2026-09-03,20.00,5.00,N,unheaded\n")
+    stats = kp.ingest_csv(seeded, "north", PERIOD, csv_text, actor="tester")
+    assert (stats["staged"], stats["quarantined"]) == (0, 1)
+    entry, = kp.list_quarantine(seeded, period=PERIOD)
+    assert entry["reason"] == "missing_mapped_column:tech_days"
+    assert json.loads(entry["raw_json"])["extra_cells"] == ["unheaded"]
