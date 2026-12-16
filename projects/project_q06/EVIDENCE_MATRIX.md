@@ -93,3 +93,10 @@ Confirming a proposed merge saves both contact changes, the proposal state,
 pre-images, provenance, and audit event together. If the audit write fails,
 no merge changes survive; a named human can retry the proposal. This does
 not change the human confirmation requirement or the reversal workflow.
+
+## Atomic rejection and reversal
+
+A human rejection or reversal saves its changes and audit event within one
+savepoint, shared with confirmation. A late audit error leaves the previous
+proposal and contact state intact, without committing caller-owned work.
+Existing human checks and exact pre-image restoration remain unchanged.

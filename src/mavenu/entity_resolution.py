@@ -41,6 +41,7 @@ import json
 import sqlite3
 import sys
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -876,6 +877,20 @@ def _require_human_actor(actor: str) -> str:
     return cleaned
 
 
+@contextmanager
+def _operator_decision(conn: sqlite3.Connection):
+    """Commit one reviewer action, or undo it without touching caller work."""
+    conn.execute("SAVEPOINT er_operator_decision")
+    try:
+        yield
+        conn.execute("RELEASE SAVEPOINT er_operator_decision")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT er_operator_decision")
+            conn.execute("RELEASE SAVEPOINT er_operator_decision")
+        raise
+
+
 def confirm_merge(
     conn: sqlite3.Connection, proposal_id: int, *, actor: str, note: str = "",
     now: Optional[datetime] = None,
@@ -889,17 +904,10 @@ def confirm_merge(
     """
     moment = _now_or(now)
     actor = _require_human_actor(actor)
-    conn.execute("SAVEPOINT er_confirm_merge")
-    try:
+    with _operator_decision(conn):
         audit_id, winner_id, loser_id = _confirm_merge(
             conn, proposal_id, actor=actor, note=note, moment=moment,
         )
-        conn.execute("RELEASE SAVEPOINT er_confirm_merge")
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK TO SAVEPOINT er_confirm_merge")
-            conn.execute("RELEASE SAVEPOINT er_confirm_merge")
-        raise
     _log(actor, "entity_resolution.merge_confirmed",
          {"proposal_id": proposal_id, "audit_id": audit_id,
           "winner_id": winner_id, "loser_id": loser_id})
@@ -1010,28 +1018,28 @@ def reject_proposal(
     """Human rejects a proposed merge. The pair stays recorded; no data changes."""
     moment = _now_or(now)
     actor = _require_human_actor(actor)
-    proposal = conn.execute(
-        "SELECT * FROM er_merge_proposals WHERE id = ?", (proposal_id,)
-    ).fetchone()
-    if proposal is None:
-        raise MergeError(f"proposal {proposal_id} does not exist")
-    if proposal["state"] != "proposed":
-        raise MergeError(
-            f"proposal {proposal_id} is '{proposal['state']}'; "
-            "only 'proposed' proposals can be rejected"
+    with _operator_decision(conn):
+        proposal = conn.execute(
+            "SELECT * FROM er_merge_proposals WHERE id = ?", (proposal_id,)
+        ).fetchone()
+        if proposal is None:
+            raise MergeError(f"proposal {proposal_id} does not exist")
+        if proposal["state"] != "proposed":
+            raise MergeError(
+                f"proposal {proposal_id} is '{proposal['state']}'; "
+                "only 'proposed' proposals can be rejected"
+            )
+        conn.execute(
+            """
+            UPDATE er_merge_proposals
+            SET state = 'rejected', decided_by = ?, decided_at = ?, decision_note = ?
+            WHERE id = ?
+            """,
+            (actor, moment.isoformat(timespec="seconds"), note, proposal_id),
         )
-    conn.execute(
-        """
-        UPDATE er_merge_proposals
-        SET state = 'rejected', decided_by = ?, decided_at = ?, decision_note = ?
-        WHERE id = ?
-        """,
-        (actor, moment.isoformat(timespec="seconds"), note, proposal_id),
-    )
-    _record_event(conn, "proposal", proposal_id, "merge.rejected", actor,
-                  "proposed", "rejected",
-                  {"pair_id": proposal["pair_id"], "note": note}, moment)
-    conn.commit()
+        _record_event(conn, "proposal", proposal_id, "merge.rejected", actor,
+                      "proposed", "rejected",
+                      {"pair_id": proposal["pair_id"], "note": note}, moment)
     _log(actor, "entity_resolution.merge_rejected",
          {"proposal_id": proposal_id, "note": note})
 
@@ -1049,49 +1057,49 @@ def reverse_merge(
     """
     moment = _now_or(now)
     actor = _require_human_actor(actor)
-    proposal = conn.execute(
-        "SELECT * FROM er_merge_proposals WHERE id = ?", (proposal_id,)
-    ).fetchone()
-    if proposal is None:
-        raise MergeError(f"proposal {proposal_id} does not exist")
-    if proposal["state"] != "confirmed":
-        raise MergeError(
-            f"proposal {proposal_id} is '{proposal['state']}'; "
-            "only 'confirmed' merges can be reversed"
+    with _operator_decision(conn):
+        proposal = conn.execute(
+            "SELECT * FROM er_merge_proposals WHERE id = ?", (proposal_id,)
+        ).fetchone()
+        if proposal is None:
+            raise MergeError(f"proposal {proposal_id} does not exist")
+        if proposal["state"] != "confirmed":
+            raise MergeError(
+                f"proposal {proposal_id} is '{proposal['state']}'; "
+                "only 'confirmed' merges can be reversed"
+            )
+        audit = conn.execute(
+            """
+            SELECT * FROM er_merge_audit
+            WHERE proposal_id = ? AND reversed_at IS NULL
+            ORDER BY id DESC LIMIT 1
+            """,
+            (proposal_id,),
+        ).fetchone()
+        if audit is None:
+            raise MergeError(f"proposal {proposal_id} has no reversible audit row")
+
+        winner_pre: dict[str, Any] = json.loads(audit["winner_pre_image_json"])
+        loser_pre: dict[str, Any] = json.loads(audit["loser_pre_image_json"])
+
+        _restore_row(conn, winner_pre)
+        _restore_row(conn, loser_pre)
+        conn.execute(
+            """
+            UPDATE er_merge_proposals
+            SET state = 'reversed', decided_by = ?, decided_at = ?
+            WHERE id = ?
+            """,
+            (actor, moment.isoformat(timespec="seconds"), proposal_id),
         )
-    audit = conn.execute(
-        """
-        SELECT * FROM er_merge_audit
-        WHERE proposal_id = ? AND reversed_at IS NULL
-        ORDER BY id DESC LIMIT 1
-        """,
-        (proposal_id,),
-    ).fetchone()
-    if audit is None:
-        raise MergeError(f"proposal {proposal_id} has no reversible audit row")
-
-    winner_pre: dict[str, Any] = json.loads(audit["winner_pre_image_json"])
-    loser_pre: dict[str, Any] = json.loads(audit["loser_pre_image_json"])
-
-    _restore_row(conn, winner_pre)
-    _restore_row(conn, loser_pre)
-    conn.execute(
-        """
-        UPDATE er_merge_proposals
-        SET state = 'reversed', decided_by = ?, decided_at = ?
-        WHERE id = ?
-        """,
-        (actor, moment.isoformat(timespec="seconds"), proposal_id),
-    )
-    conn.execute(
-        "UPDATE er_merge_audit SET reversed_at = ?, reversed_by = ? WHERE id = ?",
-        (moment.isoformat(timespec="seconds"), actor, audit["id"]),
-    )
-    _record_event(conn, "merge", audit["id"], "merge.reversed", actor,
-                  "confirmed", "reversed",
-                  {"proposal_id": proposal_id, "winner_id": proposal["winner_id"],
-                   "loser_id": proposal["loser_id"]}, moment)
-    conn.commit()
+        conn.execute(
+            "UPDATE er_merge_audit SET reversed_at = ?, reversed_by = ? WHERE id = ?",
+            (moment.isoformat(timespec="seconds"), actor, audit["id"]),
+        )
+        _record_event(conn, "merge", audit["id"], "merge.reversed", actor,
+                      "confirmed", "reversed",
+                      {"proposal_id": proposal_id, "winner_id": proposal["winner_id"],
+                       "loser_id": proposal["loser_id"]}, moment)
     _log(actor, "entity_resolution.merge_reversed",
          {"proposal_id": proposal_id, "audit_id": audit["id"]})
 
