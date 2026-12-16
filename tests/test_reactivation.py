@@ -591,3 +591,43 @@ def test_flush_preserves_caller_owned_transaction(conn):
     assert rx.outbox(conn)[0]["status"] == "queued"
     assert not rx.get_customer(conn, customer)["active_job"]
     assert rx.customer_events(conn, customer) == prior
+
+
+@pytest.mark.parametrize("change,field,expected,event_type", [
+    (lambda c, i: rx.set_suppression(c, i, do_not_contact=True, now=NOW),
+     "do_not_contact", 1, "customer.suppression_set"),
+    (lambda c, i: rx.set_suppression(c, i, active_job=True, active_job_ref="SYNTH-1", now=NOW),
+     "active_job", 1, "customer.suppression_set"),
+    (lambda c, i: rx.record_complaint(c, i, now=NOW),
+     "complaint_at", NOW.isoformat(), "customer.complaint_recorded"),
+])
+def test_customer_control_and_its_audit_commit_or_rollback_together(
+    conn, monkeypatch, change, field, expected, event_type,
+):
+    import sqlite3
+
+    customer = make_customer(conn)
+    cid = customer["id"]
+    baseline = rx.customer_events(conn, cid)
+
+    def missing_audit(*args, **kwargs):
+        raise sqlite3.OperationalError("synthetic audit unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rx, "_insert_event", missing_audit)
+        with pytest.raises(sqlite3.OperationalError, match="synthetic audit unavailable"):
+            change(conn, cid)
+    assert rx.get_customer(conn, cid) == customer
+    assert rx.customer_events(conn, cid) == baseline
+    assert not conn.in_transaction
+
+    conn.execute("BEGIN")
+    assert change(conn, cid)[field] == expected
+    assert conn.in_transaction
+    conn.rollback()
+    assert rx.get_customer(conn, cid) == customer
+    assert rx.customer_events(conn, cid) == baseline
+
+    assert change(conn, cid)[field] == expected
+    assert rx.get_customer(conn, cid)[field] == expected
+    assert [r["event_type"] for r in rx.customer_events(conn, cid)].count(event_type) == 1
