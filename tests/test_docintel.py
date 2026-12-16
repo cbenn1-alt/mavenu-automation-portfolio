@@ -678,6 +678,44 @@ def test_review_correct_missing_field_resolves_doc(conn):
     assert excs[0]["state"] == "resolved"
 
 
+def test_field_correction_rolls_back_when_document_audit_fails(conn):
+    load_fixture(conn)
+    doc_id = "DOC-INV-003"
+    field_name = "due_date"
+    exception_id = next(
+        e["id"] for e in list_exceptions(conn)
+        if e["ref_public_id"] == doc_id and e["kind"] == "missing_field"
+    )
+
+    def snapshot():
+        return (get_document(conn, doc_id), field_history(conn, doc_id, field_name),
+                doc_history(conn, doc_id), list_exceptions(conn),
+                exception_history(conn, exception_id))
+
+    before = snapshot()
+    conn.execute("CREATE TABLE caller_work (note TEXT)")
+    conn.execute("INSERT INTO caller_work VALUES ('keep me')")
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_field_correction_audit BEFORE INSERT ON docintel_doc_events
+        WHEN NEW.from_state = 'needs_review' AND NEW.to_state = 'accepted'
+        BEGIN SELECT RAISE(ABORT, 'correction audit unavailable'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="correction audit unavailable"):
+        review_field(conn, doc_id, field_name, "correct", actor="operator",
+                     corrected_value="2026-10-17", now=NOW)
+    assert conn.in_transaction
+    assert snapshot() == before
+    assert conn.execute("SELECT note FROM caller_work").fetchone()[0] == "keep me"
+    conn.execute("DROP TRIGGER fail_field_correction_audit")
+    updated = review_field(conn, doc_id, field_name, "correct", actor="operator",
+                           corrected_value="2026-10-17", now=NOW)
+    assert updated["status"] == "accepted"
+    assert get_document(conn, doc_id)["state"] == "accepted"
+    conn.rollback()
+    assert snapshot() == before
+    assert conn.execute("SELECT COUNT(*) FROM caller_work").fetchone()[0] == 0
+
+
 def test_review_correct_accepted_but_invalid_field(conn):
     # RCP-002's payment_method was extracted at 0.95 (auto-accepted) yet
     # fails validation ('crypto'). The lock has one exception: a field
