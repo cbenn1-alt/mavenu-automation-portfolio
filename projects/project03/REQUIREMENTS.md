@@ -10,7 +10,7 @@ Ingest business documents (invoices, receipts, contracts), extract their key fie
 
 | ID | Requirement | Status |
 |---|---|---|
-| FR-01 | Ingest a batch of documents as JSON or CSV (list of `{doc_id, doc_type, text}`), reporting per-row errors without aborting the batch | Done |
+| FR-01 | Ingest a batch of documents as JSON or CSV (list of `{doc_id, doc_type, text}`), reporting per-row errors without aborting the batch, including non-object entries in JSON arrays | Done |
 | FR-02 | Ingest a single text document directly | Done |
 | FR-03 | Re-ingesting an already-stored `doc_id` is idempotent: no duplicate document, no duplicate exception, counted as `skipped_idempotent` | Done |
 | FR-04 | A second occurrence of the same `doc_id` **within one batch** raises a `duplicate_document` exception (open, linked to the doc) | Done |
