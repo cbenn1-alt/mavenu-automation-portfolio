@@ -9976,12 +9976,10 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
     def q02_detail(self, public_id: str):
         conn = self._conn()
         try:
-            estimate = estimate_service.get_estimate(conn, public_id)
-            if estimate is None:
+            detail = estimate_service.get_estimate_detail(conn, public_id, include_outbox=True)
+            if detail is None:
                 return _html(404, "Not found", "<p>No such estimate.</p>")
-            events = estimate_service.estimate_events(conn, estimate["id"])
-            outbox_rows = cadence_service.outbox(conn)
-            queued = [r for r in outbox_rows if r["estimate_id"] == estimate["id"]]
+            estimate, events, queued = detail
         finally:
             conn.close()
         allowed = sorted(ESTIMATE_WORKFLOW.allowed_from(estimate["state"]))
@@ -10274,10 +10272,11 @@ live template).</p>
     def api_get_estimate(self, public_id: str):
         conn = self._conn()
         try:
-            estimate = estimate_service.get_estimate(conn, public_id)
-            if estimate is None:
+            detail = estimate_service.get_estimate_detail(conn, public_id)
+            if detail is None:
                 return _json(404, _error_envelope("not_found", f"No estimate {public_id!r}."))
-            estimate["events"] = estimate_service.estimate_events(conn, estimate["id"])
+            estimate, events, _ = detail
+            estimate["events"] = events
             estimate["allowed_transitions"] = sorted(
                 ESTIMATE_WORKFLOW.allowed_from(estimate["state"])
             )

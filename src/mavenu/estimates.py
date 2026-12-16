@@ -324,6 +324,32 @@ def estimate_events(conn: sqlite3.Connection, estimate_id: int) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def get_estimate_detail(
+    conn: sqlite3.Connection, public_id: str, *, include_outbox: bool = False,
+) -> Optional[tuple[dict, list[dict], list[dict]]]:
+    """Read the estimate, its events and optional bounded outbox consistently."""
+    conn.execute("SAVEPOINT estimate_detail")
+    try:
+        estimate = get_estimate(conn, public_id)
+        detail = None
+        if estimate is not None:
+            events = estimate_events(conn, estimate["id"])
+            outbox = []
+            if include_outbox:
+                outbox = [dict(row) for row in conn.execute(
+                    "SELECT * FROM estimate_outbox WHERE estimate_id = ? ORDER BY id ASC LIMIT ?",
+                    (estimate["id"], 100),
+                ).fetchall()]
+            detail = (estimate, events, outbox)
+        conn.execute("RELEASE SAVEPOINT estimate_detail")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT estimate_detail")
+            conn.execute("RELEASE SAVEPOINT estimate_detail")
+        raise
+    return detail
+
+
 def transition_estimate(
     conn: sqlite3.Connection,
     public_id: str,
