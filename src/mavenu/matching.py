@@ -238,7 +238,9 @@ def _run_match(conn, config, actor, now, events):
 
     invoices = {r["id"]: r for r in _invoice_rows(conn)}
     payments = _payment_rows(conn)
-    by_invoice_id = {normalize_id(r["invoice_id"]): r for r in invoices.values()}
+    by_invoice_id: dict[str, list[sqlite3.Row]] = {}
+    for row in invoices.values():
+        by_invoice_id.setdefault(normalize_id(row["invoice_id"]), []).append(row)
     matched_payments = _existing_payment_matches(conn)
 
     # ---- Pass 1: exact -----------------------------------------------------
@@ -248,9 +250,32 @@ def _run_match(conn, config, actor, now, events):
         norm_ref = normalize_id(pay["invoice_ref"])
         if not norm_ref:
             continue
-        inv = by_invoice_id.get(norm_ref)
-        if inv is None:
+        exact_candidates = by_invoice_id.get(norm_ref, [])
+        if not exact_candidates:
             continue
+        if len(exact_candidates) > 1:
+            reason = "multiple invoices share the normalized reference"
+            candidates = [
+                {"invoice_id": row["invoice_id"], "invoice_amount_cents": row["amount_cents"],
+                 "score": "1.00", "breakdown": {"reasons": [reason]}}
+                for row in sorted(exact_candidates, key=lambda row: row["invoice_id"])
+            ]
+            exc_id = _upsert_open_exception(
+                conn, kind="review_candidate", ref_type="payment", ref_id=pay["id"],
+                ref_public_id=pay["payment_id"],
+                detail={"reason": reason, "normalized_reference": norm_ref,
+                        "payment_id": pay["payment_id"], "candidates": candidates},
+                suggested_action="Compare the source invoices before assigning this payment.",
+                moment=moment, actor=actor, events=events,
+            )
+            stats["review_routed"] += 1
+            matched_payments.add(pay["id"])  # do not let fuzzy scoring bypass ambiguity
+            stats["decisions"].append({
+                "payment_id": pay["payment_id"], "decision": "review-routed",
+                "exception_id": exc_id, "reason": reason,
+            })
+            continue
+        inv = exact_candidates[0]
         _insert_match(
             conn,
             inv["id"],
