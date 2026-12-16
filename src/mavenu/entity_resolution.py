@@ -889,6 +889,28 @@ def confirm_merge(
     """
     moment = _now_or(now)
     actor = _require_human_actor(actor)
+    conn.execute("SAVEPOINT er_confirm_merge")
+    try:
+        audit_id, winner_id, loser_id = _confirm_merge(
+            conn, proposal_id, actor=actor, note=note, moment=moment,
+        )
+        conn.execute("RELEASE SAVEPOINT er_confirm_merge")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT er_confirm_merge")
+            conn.execute("RELEASE SAVEPOINT er_confirm_merge")
+        raise
+    _log(actor, "entity_resolution.merge_confirmed",
+         {"proposal_id": proposal_id, "audit_id": audit_id,
+          "winner_id": winner_id, "loser_id": loser_id})
+    return audit_id
+
+
+def _confirm_merge(
+    conn: sqlite3.Connection, proposal_id: int, *, actor: str, note: str,
+    moment: datetime,
+) -> tuple[int, int, int]:
+    """Write a human-validated confirmation inside the caller's savepoint."""
     proposal = conn.execute(
         "SELECT * FROM er_merge_proposals WHERE id = ?", (proposal_id,)
     ).fetchone()
@@ -978,11 +1000,7 @@ def confirm_merge(
                   "proposed", "confirmed",
                   {"proposal_id": proposal_id, "winner_id": winner["id"],
                    "loser_id": loser["id"], "note": note}, moment)
-    conn.commit()
-    _log(actor, "entity_resolution.merge_confirmed",
-         {"proposal_id": proposal_id, "audit_id": audit_id,
-          "winner_id": winner["id"], "loser_id": loser["id"]})
-    return audit_id
+    return audit_id, winner["id"], loser["id"]
 
 
 def reject_proposal(
