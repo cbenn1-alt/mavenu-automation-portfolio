@@ -360,3 +360,78 @@ def test_api_queue_lists_pending(app):
     payload = json.loads(body)
     assert payload["pending"] == 1
     assert payload["queue"][0]["priority"] > 0
+
+
+def test_q01_browser_csv_shows_bounded_row_feedback(app):
+    csv_text = (
+        "\r\ntimestamp,caller_id,transcript\r\n"
+        '2026-10-23T10:00:00,7015550142,"first\r\nsecond"\r\n'
+        "invalid,7015550198,PRIVATE-REVIEW-MARKER\r\n"
+        "2026-10-23T11:00:00,7015550143,valid neighbor\r\n"
+        + "2026-10-23T09:00:00,7015550198,text,surplus\r\n" * 11
+    )
+    status, _, body = wsgi_call(
+        app, "POST", "/project_q01/import", body=urlencode({"csv": csv_text}).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 200
+    assert b"Accepted 2, duplicates 0, rejected 12." in body
+    assert b"Line 5: timestamp: Must be an ISO-8601 timestamp." in body
+    assert b"Line 7: columns: Surplus CSV cells." in body
+    assert b"Line 16:" not in body and b"2 more rejected rows not shown." in body
+    assert b"701555" not in body and b"PRIVATE-REVIEW-MARKER" not in body
+
+
+def test_q01_browser_csv_success_still_redirects(app):
+    csv_text = "timestamp,caller_id\n2026-10-23T10:00:00,7015550142\n"
+    status, headers, _ = wsgi_call(
+        app, "POST", "/project_q01/import", body=urlencode({"csv": csv_text}).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 303 and headers["Location"] == "/project_q01/queue"
+
+
+def test_q01_replayed_csv_does_not_use_new_submission_line_offset(app):
+    csv_text = (
+        "timestamp,caller_id\r\n"
+        "2026-10-23T10:00:00,7015550142\r\n"
+        "invalid,7015550198\r\n"
+    )
+
+    def submit(text):
+        return wsgi_call(
+            app, "POST", "/project_q01/import",
+            body=urlencode({"csv": text, "idempotency_key": "browser-repeat"}).encode(),
+            content_type="application/x-www-form-urlencoded",
+        )
+
+    status, _, first = submit("\r\n" + csv_text)
+    assert status == 200 and b"Line 4: timestamp:" in first
+    status, _, replay = submit("\r\n\r\n\r\n" + csv_text)
+    assert status == 200
+    assert b"Line 3: timestamp:" in replay and b"Line 6:" not in replay
+    assert b"original upload after removing leading whitespace" in replay
+    assert b"701555" not in replay
+
+
+def test_q01_browser_malformed_csv_reports_line_without_importing_prefix(app, settings):
+    from mavenu.db import get_connection
+
+    csv_text = (
+        "timestamp,caller_id,transcript\r\n"
+        "2026-10-23T10:00:00,7015550142,valid prefix\r\n"
+        '2026-10-23T11:00:00,7015550198,"unterminated'
+    )
+    status, _, body = wsgi_call(
+        app, "POST", "/project_q01/import", body=urlencode({"csv": csv_text}).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 200
+    assert b"Accepted 0, duplicates 0, rejected 1." in body
+    assert b"Line 3: csv: Malformed CSV record." in body
+    assert b"valid prefix" not in body and b"701555" not in body
+    conn = get_connection(settings.db_path)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM missed_calls").fetchone()[0] == 0
+    finally:
+        conn.close()

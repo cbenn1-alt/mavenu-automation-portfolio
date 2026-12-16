@@ -56,3 +56,14 @@ The sweep rechecks that a call is still pending and not already escalated.
 The flag, notification stub, and audit row commit together. Interleaved
 SQLite workers and an audit-write failure are covered by synthetic tests.
 No notification is sent.
+
+### Browser CSV row feedback
+
+Imports with rejected rows report accepted, duplicate, and rejected counts.
+The form shows up to ten physical starting line numbers and HTML-escaped
+validation causes, never uploaded values or caller IDs, plus an omitted
+count when applicable. Successful CSV imports still redirect to the queue.
+The JSON API and ingestion rules are unchanged.
+
+Replayed results use line numbers from the original normalized upload
+(leading whitespace removed), never offsets from the current submission.
