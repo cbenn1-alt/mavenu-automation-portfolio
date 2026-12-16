@@ -299,8 +299,7 @@ def ingest_csv(
                    (location_id, period, source_row, reason, raw_json, created_at)
                    VALUES (?, ?, ?, ?, ?, ?)""",
                 (location_id, period, idx, reason,
-                 json.dumps({h: row.get(h, "") for h in headers},
-                            sort_keys=True), now),
+                 json.dumps(_csv_source_cells(row, headers), sort_keys=True), now),
             )
             quarantined += 1
             if reason not in reasons:
@@ -326,14 +325,19 @@ def ingest_csv(
     for idx, row in enumerate(rows, start=1):
         raw_mapped = {f: (row.get(schema_map[f]) or "") for f in CANONICAL_FIELDS}
         mapped = raw_mapped.copy()
-        reason = _validate_mapped(mapped)
+        if None in row:
+            reason = "unexpected_extra_cells"
+            raw_source = _csv_source_cells(row, headers)
+        else:
+            reason = _validate_mapped(mapped)
+            raw_source = raw_mapped
         if reason is not None:
             conn.execute(
                 """INSERT INTO kpi_quarantine
                    (location_id, period, source_row, reason, raw_json, created_at)
                    VALUES (?, ?, ?, ?, ?, ?)""",
                 (location_id, period, idx, reason,
-                 json.dumps(raw_mapped, sort_keys=True), now),
+                 json.dumps(raw_source, sort_keys=True), now),
             )
             quarantined += 1
             if reason not in reasons:
@@ -364,6 +368,14 @@ def ingest_csv(
                    "label": label, **stats}, clock)
     conn.commit()
     return stats
+
+
+def _csv_source_cells(row: dict, headers: list[str]) -> dict:
+    """Keep unheaded cells separate from named columns in quarantine."""
+    named = {h: row.get(h, "") for h in headers}
+    if None in row:
+        return {"columns": named, "extra_cells": row[None]}
+    return named
 
 
 def _peek_rows(csv_text: str, col: str) -> list[dict]:
