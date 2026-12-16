@@ -69,8 +69,9 @@ call records** — no telephony integration.
   (booked/total), contact rate ((connected+booked)/total), median
   time-to-callback (missed_at → first attempt), escalated count,
   high-urgency-pending count.
-- FR-7.2 Every total reconciles to source rows (asserted by tests with an
-  independent SQL re-computation).
+- FR-7.2 Every total reconciles to source rows from one SQLite read snapshot.
+  Tests independently recompute totals and verify coherent metrics across a
+  concurrent commit. A dashboard read never commits a caller transaction.
 
 ## Non-functional requirements
 
