@@ -304,6 +304,31 @@ def test_ingest_csv_happy_path(conn):
     assert stats["needs_review"] == 0
 
 
+@pytest.mark.parametrize("header", [
+    "doc_id,doc_type,text,text",
+    "doc_id,doc_type,text, ",
+])
+def test_ingest_csv_rejects_ambiguous_headers_before_writes(conn, header):
+    result = ingest_csv(conn, f"{header}\nDOC-1,invoice,first text,second text\n", now=NOW)
+    assert result["inserted"] == 0
+    assert result["errors"][0]["row"] == 0
+    assert result["errors"][0]["fatal"]
+    assert not list_documents(conn)
+    assert json.loads(conn.execute("SELECT stats_json FROM docintel_runs").fetchone()[0]) == result
+
+
+def test_ingest_csv_reports_surplus_cells_and_preserves_later_valid_text(conn):
+    payload = ('doc_id,doc_type,text\r\n'
+               'DOC-BAD,invoice,first text,ignored text\r\n'
+               'DOC-GOOD,invoice,"Vendor: Test Co, Inc.\r\nTotal: $30.00"\r\n')
+    result = ingest_csv(conn, payload, now=NOW)
+    assert result["inserted"] == 1
+    assert result["errors"] == [{"row": 1, "document": "CSV row has extra cells."}]
+    assert [doc["doc_id"] for doc in list_documents(conn)] == ["DOC-GOOD"]
+    raw_text = conn.execute("SELECT source_text FROM docintel_documents").fetchone()[0]
+    assert raw_text == "Vendor: Test Co, Inc.\r\nTotal: $30.00"
+
+
 def test_ingest_csv_missing_columns_is_fatal(conn):
     result = ingest_csv(conn, "doc_id,doc_type\nDOC-X,invoice\n", actor="test", now=NOW)
     assert result["inserted"] == 0

@@ -170,6 +170,11 @@ def _ingest_items(
                     {"row": lineno, "document": "Document must be an object."}
                 )
                 continue
+            if source_format == "csv" and None in item:
+                result["errors"].append(
+                    {"row": lineno, "document": "CSV row has extra cells."}
+                )
+                continue
             doc_id, s1 = sanitize_cell(item.get("doc_id"))
             doc_type, s2 = sanitize_cell(item.get("doc_type"))
             text = item.get("text")
@@ -247,26 +252,26 @@ def ingest_csv(
     actor: str = "system",
     now: Optional[datetime] = None,
 ) -> dict:
-    """Ingest a CSV with columns doc_id, doc_type, text. Row-level errors
-    never abort the batch; a missing header is fatal."""
+    """Ingest a CSV with named, unambiguous doc_id, doc_type, text columns."""
     moment = _now_or(now)
     reader = csv.DictReader(io.StringIO(csv_text or ""))
-    if not reader.fieldnames:
+    headers = reader.fieldnames
+    fatal = None
+    if not headers:
+        fatal = "CSV must have a header row."
+    elif any(not header.strip() for header in headers):
+        fatal = "CSV header names cannot be blank."
+    elif len(set(headers)) != len(headers):
+        fatal = "CSV header names must be unique."
+    else:
+        missing = [c for c in ("doc_id", "doc_type", "text") if c not in headers]
+        if missing:
+            fatal = f"Missing required columns: {', '.join(missing)}."
+    if fatal is not None:
         result = {
             "kind": "ingest_csv",
             "inserted": 0, "skipped_idempotent": 0, "sanitized": 0,
-            "errors": [{"row": 0, "fatal": "CSV must have a header row."}],
-            "batch": _batch_label(moment),
-        }
-        with _document_write(conn):
-            _insert_run(conn, "ingest_csv", result, actor, moment)
-        return result
-    missing = [c for c in ("doc_id", "doc_type", "text") if c not in reader.fieldnames]
-    if missing:
-        result = {
-            "kind": "ingest_csv",
-            "inserted": 0, "skipped_idempotent": 0, "sanitized": 0,
-            "errors": [{"row": 0, "fatal": f"Missing required columns: {', '.join(missing)}."}],
+            "errors": [{"row": 0, "fatal": fatal}],
             "batch": _batch_label(moment),
         }
         with _document_write(conn):
