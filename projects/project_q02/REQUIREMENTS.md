@@ -43,8 +43,9 @@ with an outbox queue — it does not send real messages.
 - FR-4.1 Rules map a 1-based step index → days after sent → template
   name. Defaults: step 1 = day 2, step 2 = day 7, step 3 = day 14.
 - FR-4.2 Replacing the rule set validates step indexes (unique, start at
-  1, no gaps), non-negative days, and that each template exists; old
-  rules are deactivated, not deleted.
+  1, no gaps), finite non-negative days, and that each template exists. Old
+  rules are deactivated, not deleted. Deactivation and replacement commit
+  together; a failed insert leaves the prior rules and caller-owned work intact.
 
 ### FR-5 Scheduler
 - FR-5.1 `run_cadence(now)` queues, for each open (`sent`/`viewed`/

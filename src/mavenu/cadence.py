@@ -31,6 +31,7 @@ Failure analysis implemented here:
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -72,7 +73,7 @@ def replace_rules(
 ) -> list[dict]:
     """Replace the whole active rule set with ``rules``.
 
-    Each rule: ``{"step_index": int >= 1, "days_after_sent": float >= 0,
+    Each rule: ``{"step_index": int >= 1, "days_after_sent": finite float >= 0,
     "template_name": str}``. Step indexes must be unique and start at 1
     with no gaps. Old rules are deactivated (history preserved), and the
     new set becomes active atomically.
@@ -88,7 +89,7 @@ def replace_rules(
             continue
         try:
             step_index = int(raw.get("step_index"))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             errors[f"rules[{i}].step_index"] = "Must be an integer >= 1."
             step_index = None
         else:
@@ -96,12 +97,12 @@ def replace_rules(
                 errors[f"rules[{i}].step_index"] = "Must be an integer >= 1."
         try:
             days = float(raw.get("days_after_sent"))
-        except (TypeError, ValueError):
-            errors[f"rules[{i}].days_after_sent"] = "Must be a number >= 0."
+        except (TypeError, ValueError, OverflowError):
+            errors[f"rules[{i}].days_after_sent"] = "Must be a finite number >= 0."
             days = None
         else:
-            if days < 0:
-                errors[f"rules[{i}].days_after_sent"] = "Must be a number >= 0."
+            if not math.isfinite(days) or days < 0:
+                errors[f"rules[{i}].days_after_sent"] = "Must be a finite number >= 0."
         template_name = str(raw.get("template_name") or "").strip()
         if not template_name:
             errors[f"rules[{i}].template_name"] = "A template name is required."
@@ -124,17 +125,18 @@ def replace_rules(
         raise ValidationError(errors)
 
     now_iso = _now_or(now).isoformat()
-    conn.execute("UPDATE cadence_rules SET is_active = 0 WHERE is_active = 1")
-    for rule in cleaned:
-        conn.execute(
-            """
-            INSERT INTO cadence_rules
-                (step_index, days_after_sent, template_name, is_active, created_at)
-            VALUES (?, ?, ?, 1, ?)
-            """,
-            (rule["step_index"], rule["days_after_sent"], rule["template_name"], now_iso),
-        )
-    conn.commit()
+    with _estimate_write(conn):
+        conn.execute("UPDATE cadence_rules SET is_active = 0 WHERE is_active = 1")
+        for rule in cleaned:
+            conn.execute(
+                """
+                INSERT INTO cadence_rules
+                    (step_index, days_after_sent, template_name, is_active, created_at)
+                VALUES (?, ?, ?, 1, ?)
+                """,
+                (rule["step_index"], rule["days_after_sent"], rule["template_name"], now_iso),
+            )
+        result = list_rules(conn)
     print(
         json.dumps(
             {
@@ -148,7 +150,7 @@ def replace_rules(
         file=sys.stdout,
         flush=True,
     )
-    return list_rules(conn)
+    return result
 
 
 # ---------------------------------------------------------------------------
