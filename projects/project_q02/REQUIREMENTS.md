@@ -86,7 +86,8 @@ with an outbox queue — it does not send real messages.
 
 ### FR-8 Unsubscribe
 - FR-8.1 `set_unsubscribed` flags the estimate; unsubscribed estimates
-  are excluded from every cadence run in any state.
+  are excluded from every cadence run in any state. The flag and audit
+  event commit together without committing caller-owned work.
 
 ### FR-9 Templates
 - FR-9.1 Templates are versioned per name (new version deactivates old;

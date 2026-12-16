@@ -380,20 +380,25 @@ def set_unsubscribed(
 ) -> dict:
     """Opt a customer out of follow-ups. A stop rule: unsubscribed estimates
     are excluded from every cadence run, in any state."""
-    estimate = get_estimate(conn, public_id)
-    if estimate is None:
-        raise KeyError(f"No estimate {public_id!r}.")
     now_iso = _now_or(now).isoformat()
-    conn.execute(
-        "UPDATE estimates SET unsubscribed = 1, updated_at = ? WHERE id = ?",
-        (now_iso, estimate["id"]),
+    event_type = "estimate.unsubscribed"
+    detail = {"stops_cadence": True}
+    with _estimate_write(conn):
+        estimate = get_estimate(conn, public_id)
+        if estimate is None:
+            raise KeyError(f"No estimate {public_id!r}.")
+        conn.execute(
+            "UPDATE estimates SET unsubscribed = 1, updated_at = ? WHERE id = ?",
+            (now_iso, estimate["id"]),
+        )
+        event_id = _insert_estimate_event(
+            conn, estimate["id"], event_type, actor, None, None, detail, now_iso,
+        )
+        updated = get_estimate(conn, public_id)
+    _log_estimate_event(
+        event_id, estimate["id"], public_id, event_type, actor, None, None, detail, now_iso,
     )
-    conn.commit()
-    _record_estimate_event(
-        conn, estimate["id"], public_id, "estimate.unsubscribed", actor,
-        detail={"stops_cadence": True}, created=now_iso,
-    )
-    return get_estimate(conn, public_id)
+    return updated
 
 
 # ---------------------------------------------------------------------------
