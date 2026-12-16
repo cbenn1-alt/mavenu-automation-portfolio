@@ -224,6 +224,49 @@ def test_ingest_json_non_array_is_fatal(conn):
     assert "fatal" in result["errors"][0]
 
 
+def test_late_ingest_run_failure_rolls_back_documents_and_duplicate_history(conn):
+    conn.execute("CREATE TABLE caller_work (note TEXT)")
+    conn.execute("INSERT INTO caller_work VALUES ('keep me')")
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_ingest_run BEFORE INSERT ON docintel_runs
+        WHEN NEW.kind = 'ingest_json'
+        BEGIN SELECT RAISE(ABORT, 'ingest run unavailable'); END
+    """)
+    payload = json.dumps([DOCS[0], DOCS[0], DOCS[1]])
+    with pytest.raises(sqlite3.IntegrityError, match="ingest run unavailable"):
+        ingest_json(conn, payload, now=NOW)
+    assert conn.in_transaction
+    for table in ("docintel_documents", "docintel_exceptions",
+                  "docintel_exception_events", "docintel_runs"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    assert conn.execute("SELECT note FROM caller_work").fetchone()[0] == "keep me"
+    conn.execute("DROP TRIGGER fail_ingest_run")
+    assert ingest_json(conn, payload, now=NOW)["inserted"] == 2
+    assert conn.execute("SELECT COUNT(*) FROM docintel_runs").fetchone()[0] == 1
+    assert len(list_exceptions(conn)) == 1
+    conn.rollback()
+    assert conn.execute("SELECT COUNT(*) FROM docintel_documents").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM docintel_runs").fetchone()[0] == 0
+    assert not list_exceptions(conn)
+
+
+@pytest.mark.parametrize(("ingest", "malformed"), [
+    (ingest_json, "{"),
+    (ingest_csv, "doc_id,doc_type\n"),
+])
+def test_fatal_ingest_run_does_not_commit_caller_work(conn, ingest, malformed):
+    conn.execute("CREATE TABLE caller_work (note TEXT)")
+    conn.execute("INSERT INTO caller_work VALUES ('keep me')")
+    outcome = ingest(conn, malformed, now=NOW)
+    assert outcome["inserted"] == 0
+    assert outcome["errors"][0]["row"] == 0
+    assert "fatal" in outcome["errors"][0]
+    assert conn.execute("SELECT COUNT(*) FROM docintel_runs").fetchone()[0] == 1
+    conn.rollback()
+    assert conn.execute("SELECT COUNT(*) FROM docintel_runs").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM caller_work").fetchone()[0] == 0
+
+
 def test_ingest_reingest_is_idempotent(conn):
     first = ingest_json(conn, DOCS_JSON, actor="test", now=NOW)
     assert first["inserted"] == 7
