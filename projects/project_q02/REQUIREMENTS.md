@@ -136,3 +136,10 @@ again. Ineligible queued rows use the existing terminal `failed` storage state
 with a local `estimate.followup_suppressed` audit event. This means no adapter
 was invoked: no delivery was attempted, no send-log row is recorded, and the
 row is not retried. Previously logged attempts are preserved.
+
+### Estimate detail consistency
+
+Browser and API estimate detail read the estimate and audit events from one
+SQLite snapshot. The browser's matching outbox rows share that snapshot and
+are capped at 100 for the requested estimate. Read scopes preserve the
+caller's transaction.

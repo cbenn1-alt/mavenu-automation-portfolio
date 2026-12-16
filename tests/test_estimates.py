@@ -2,7 +2,7 @@
 
 All customer names and data below are synthetic fixtures.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import sqlite3
 
 import pytest
@@ -336,3 +336,50 @@ def test_unsubscribe_records_flag_and_audit_atomically(conn, nested):
     if nested:
         conn.rollback()
         assert list(conn.iterdump()) == original
+
+
+def test_estimate_detail_uses_one_snapshot_when_followup_is_queued(conn, settings):
+    from mavenu import cadence
+    from mavenu.db import get_connection
+
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    estimate = make_estimate(conn, "sent")
+    def read(connection):
+        return es.get_estimate_detail(connection, estimate["public_id"], include_outbox=True)
+
+    original = read(conn)
+
+    class InterleavedRead:
+        committed = False
+
+        def __getattr__(self, name):
+            return getattr(conn, name)
+
+        def execute(self, sql, *args):
+            if not self.committed and "SELECT * FROM estimate_events" in sql:
+                self.committed = True
+                writer = get_connection(settings.db_path)
+                try:
+                    result = cadence.run_cadence(writer, now=T0 + timedelta(days=3))
+                    assert len(result["queued"]) == 1
+                finally:
+                    writer.close()
+            return conn.execute(sql, *args)
+
+    reader = InterleavedRead()
+    assert read(reader) == original
+    assert reader.committed and not conn.in_transaction
+    snapshot, events, queued = read(conn)
+    assert snapshot["state"] == "followed_up"
+    assert events[-1]["event_type"] == "estimate.followup_queued"
+    assert len(queued) == 1 and queued[0]["estimate_id"] == estimate["id"]
+
+
+def test_estimate_detail_preserves_caller_work_and_handles_missing(conn):
+    conn.execute("BEGIN")
+    estimate = make_estimate(conn, "sent")
+    assert es.get_estimate_detail(conn, estimate["public_id"])[0]["state"] == "sent"
+    assert es.get_estimate_detail(conn, "EST-999999", include_outbox=True) is None
+    assert conn.in_transaction
+    conn.rollback()
+    assert es.get_estimate_detail(conn, estimate["public_id"]) is None
