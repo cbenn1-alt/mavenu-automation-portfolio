@@ -855,13 +855,13 @@ def propose_merge(
     actor = (actor or "").strip()
     if not actor:
         raise MergeError("proposing a merge requires a named actor")
-    proposal_id = _create_proposal(conn, pair_id, proposed_by=actor, moment=moment)
-    if note:
-        conn.execute(
-            "UPDATE er_merge_proposals SET decision_note = ? WHERE id = ?",
-            (note, proposal_id),
-        )
-    conn.commit()
+    with _operator_decision(conn):
+        proposal_id = _create_proposal(conn, pair_id, proposed_by=actor, moment=moment)
+        if note:
+            conn.execute(
+                "UPDATE er_merge_proposals SET decision_note = ? WHERE id = ?",
+                (note, proposal_id),
+            )
     _log(actor, "entity_resolution.merge_proposed",
          {"proposal_id": proposal_id, "pair_id": pair_id, "note": note})
     return proposal_id

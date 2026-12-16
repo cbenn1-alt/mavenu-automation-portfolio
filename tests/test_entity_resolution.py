@@ -1097,3 +1097,33 @@ def test_reverse_merge_allows_older_unrelated_confirmation(er_conn):
     er.reverse_merge(conn, first, actor="reviewer")
     assert er.get_proposal(conn, first)["state"] == "reversed"
     assert er.get_proposal(conn, second)["state"] == "confirmed"
+
+
+@pytest.mark.parametrize("outer_transaction", [False, True])
+def test_manual_proposal_audit_failure_is_atomic(er_conn, monkeypatch, outer_transaction):
+    conn, ids, _ = er_conn
+    a_id, b_id = adv_pair_ids(ids, "twins")
+    pair_id = conn.execute(
+        "SELECT id FROM er_pairs WHERE contact_a_id = ? AND contact_b_id = ?", (a_id, b_id)
+    ).fetchone()[0]
+    original = list(conn.iterdump())
+    if outer_transaction:
+        conn.execute("UPDATE er_contacts SET raw_notes = 'caller-owned' WHERE id = ?", (a_id,))
+    before = list(conn.iterdump())
+
+    def fail_audit(*args):
+        raise RuntimeError("synthetic proposal audit failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(er, "_record_event", fail_audit)
+        with pytest.raises(RuntimeError, match="synthetic proposal audit failure"):
+            er.propose_merge(conn, pair_id, actor="reviewer", note="manual review note")
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is outer_transaction
+
+    proposal_id = er.propose_merge(conn, pair_id, actor="reviewer", note="manual review note")
+    assert er.get_proposal(conn, proposal_id)["decision_note"] == "manual review note"
+    assert conn.in_transaction is outer_transaction
+    if outer_transaction:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
