@@ -64,6 +64,8 @@ call records** — no telephony integration.
 - Callback assignment and outcome changes are stored with their database
   audit entries in one write scope. An audit write failure rolls back the
   action without committing or rolling back unrelated caller work.
+- HTML and JSON call details read the call state, allowed outcomes, and audit
+  history from the same SQLite snapshot.
 
 ### FR-6 Failure analysis
 - FR-6.1 Repeat-ID anomaly: the 3rd missed call from one caller hash within
