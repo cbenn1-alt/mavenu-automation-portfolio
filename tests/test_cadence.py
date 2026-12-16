@@ -366,3 +366,54 @@ def test_flush_rechecks_status_before_calling_stub(conn, monkeypatch):
     assert ca.flush_outbox(conn, adapter=stub, now=T0) == []
     assert len(adapter_calls) == 1
     assert conn.execute("SELECT COUNT(*) FROM send_log").fetchone()[0] == 1
+
+
+@pytest.mark.parametrize("days", [float("nan"), float("inf"), float("-inf"), 10**400, -1])
+def test_replace_rules_rejects_unsupported_delays_without_writes(conn, days):
+    before = list(conn.iterdump())
+    with pytest.raises(ValidationError) as exc:
+        ca.replace_rules(conn, [
+            {"step_index": 1, "days_after_sent": days, "template_name": "followup_step1"},
+        ])
+    assert "rules[0].days_after_sent" in exc.value.field_errors
+    assert list(conn.iterdump()) == before
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_replace_rules_late_insert_failure_preserves_active_set(conn, nested):
+    import sqlite3
+
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_second_rule BEFORE INSERT ON cadence_rules
+        WHEN NEW.step_index = 2
+        BEGIN SELECT RAISE(ABORT, 'synthetic second rule failure'); END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("BEGIN")
+        conn.execute("CREATE TABLE cadence_caller_work (value TEXT)")
+    before = list(conn.iterdump())
+    rules = [
+        {"step_index": 1, "days_after_sent": 0, "template_name": "followup_step1"},
+        {"step_index": 2, "days_after_sent": 1.5, "template_name": "followup_step2"},
+    ]
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic second rule failure"):
+        ca.replace_rules(conn, rules, now=T0)
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+    conn.execute("DROP TRIGGER fail_second_rule")
+    assert [r["days_after_sent"] for r in ca.replace_rules(conn, rules, now=T0)] == [0, 1.5]
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
+
+
+def test_replace_rules_rejects_infinite_step_index(conn):
+    before = list(conn.iterdump())
+    with pytest.raises(ValidationError) as exc:
+        ca.replace_rules(conn, [
+            {"step_index": float("inf"), "days_after_sent": 0, "template_name": "followup_step1"},
+        ])
+    assert "rules[0].step_index" in exc.value.field_errors
+    assert list(conn.iterdump()) == before

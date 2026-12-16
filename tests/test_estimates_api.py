@@ -258,3 +258,16 @@ def test_api_reports_reconcile(app, settings):
     aging = json.loads(wsgi_call(app, "GET", "/api/estimates/reports/aging")[2])
     assert aging["open_count"] == 1
     assert sum(b["count"] for b in aging["buckets"]) == 1
+
+
+def test_api_cadence_rules_rejects_nonfinite_and_oversized_delays(app):
+    status, _, original = api(app, "GET", "/api/cadence/rules")
+    assert status == 200
+    for days in ("Infinity", "NaN", 10**400):
+        status, _, body = api(app, "POST", "/api/cadence/rules", {"rules": [
+            {"step_index": 1, "days_after_sent": days, "template_name": "followup_step1"},
+        ]})
+        assert status == 422
+        assert b"rules[0].days_after_sent" in body
+    status, _, current = api(app, "GET", "/api/cadence/rules")
+    assert status == 200 and current == original
