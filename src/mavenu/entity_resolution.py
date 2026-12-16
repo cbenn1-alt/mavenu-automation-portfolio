@@ -379,6 +379,12 @@ def normalize_all(conn: sqlite3.Connection) -> int:
     Idempotent: normalized columns are a pure function of the raw columns,
     so re-running changes nothing (asserted by tests).
     """
+    result = _normalize_all(conn)
+    conn.commit()
+    return result
+
+
+def _normalize_all(conn: sqlite3.Connection) -> int:
     rows = conn.execute(
         "SELECT id, raw_name, raw_phone, raw_email, raw_address, raw_zip "
         "FROM er_contacts"
@@ -398,7 +404,6 @@ def normalize_all(conn: sqlite3.Connection) -> int:
             (n["name_norm"], n["name_key"], n["phone_digits"],
              n["email_norm"], n["address_norm"], n["zip_norm"], r["id"]),
         )
-    conn.commit()
     return len(rows)
 
 
@@ -434,6 +439,12 @@ def build_blocks(conn: sqlite3.Connection) -> dict[str, int]:
     Merged-away contacts are excluded: they no longer participate in
     candidate generation.
     """
+    result = _build_blocks(conn)
+    conn.commit()
+    return result
+
+
+def _build_blocks(conn: sqlite3.Connection) -> dict[str, int]:
     conn.execute("DELETE FROM er_blocks")
     rows = conn.execute(
         "SELECT id, phone_digits, email_norm, zip_norm, name_key "
@@ -448,7 +459,6 @@ def build_blocks(conn: sqlite3.Connection) -> dict[str, int]:
             )
             block_rows += 1
     distinct = conn.execute("SELECT COUNT(DISTINCT block_key) AS c FROM er_blocks").fetchone()["c"]
-    conn.commit()
     return {"contacts_blocked": len(rows), "block_rows": block_rows, "distinct_blocks": distinct}
 
 
@@ -477,6 +487,12 @@ def generate_pairs(conn: sqlite3.Connection) -> int:
     all-pairs fallback, so pair count stays bounded by block structure
     (asserted by tests). INSERT OR IGNORE keeps re-runs idempotent.
     """
+    result = _generate_pairs(conn)
+    conn.commit()
+    return result
+
+
+def _generate_pairs(conn: sqlite3.Connection) -> int:
     new_pairs = 0
     block_keys = [
         r["block_key"]
@@ -500,7 +516,6 @@ def generate_pairs(conn: sqlite3.Connection) -> int:
                     (members[i], members[j], key),
                 )
                 new_pairs += cur.rowcount
-    conn.commit()
     return new_pairs
 
 
@@ -511,6 +526,17 @@ def score_pairs(
     now: Optional[datetime] = None,
 ) -> dict[str, int]:
     """Score every unscored pair and assign bands. Returns band counts."""
+    result = _score_pairs(conn, scorer=scorer, now=now)
+    conn.commit()
+    return result
+
+
+def _score_pairs(
+    conn: sqlite3.Connection,
+    *,
+    scorer: Optional[PairScorer] = None,
+    now: Optional[datetime] = None,
+) -> dict[str, int]:
     scorer = scorer or DeterministicDemoScorer()
     moment = _now_or(now)
     counts = {"match": 0, "review": 0, "no_match": 0, "scored": 0}
@@ -544,7 +570,6 @@ def score_pairs(
         )
         counts[band] += 1
         counts["scored"] += 1
-    conn.commit()
     return counts
 
 
@@ -564,11 +589,27 @@ def run_resolution(
     """
     moment = _now_or(now)
     scorer = scorer or DeterministicDemoScorer()
+    conn.execute("SAVEPOINT er_resolution_run")
+    try:
+        stats = _run_resolution(conn, scorer=scorer, actor=actor, moment=moment)
+        conn.execute("RELEASE SAVEPOINT er_resolution_run")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT er_resolution_run")
+            conn.execute("RELEASE SAVEPOINT er_resolution_run")
+        raise
+    _log(actor, "entity_resolution.resolve", stats)
+    return stats
 
-    normalized = normalize_all(conn)
-    block_stats = build_blocks(conn)
-    pairs_new = generate_pairs(conn)
-    score_counts = score_pairs(conn, scorer=scorer, now=moment)
+
+def _run_resolution(
+    conn: sqlite3.Connection, *, scorer: PairScorer, actor: str, moment: datetime
+) -> dict[str, Any]:
+    """Write one resolution run inside the caller's transaction."""
+    normalized = _normalize_all(conn)
+    block_stats = _build_blocks(conn)
+    pairs_new = _generate_pairs(conn)
+    score_counts = _score_pairs(conn, scorer=scorer, now=moment)
 
     # Proposals: one per match-band pair that has none yet. ALWAYS 'proposed'.
     proposals_created = 0
@@ -613,8 +654,6 @@ def run_resolution(
         ("resolve", json.dumps(stats, sort_keys=True), actor,
          moment.isoformat(timespec="seconds")),
     )
-    conn.commit()
-    _log(actor, "entity_resolution.resolve", stats)
     return stats
 
 
@@ -766,7 +805,6 @@ def _create_proposal(
                   {"pair_id": pair_id, "winner_id": winner_id, "loser_id": loser_id,
                    "band": pair["band"], "score": pair["score"],
                    "winner_reason": reason}, moment)
-    conn.commit()
     return proposal_id
 
 
@@ -790,7 +828,7 @@ def propose_merge(
             "UPDATE er_merge_proposals SET decision_note = ? WHERE id = ?",
             (note, proposal_id),
         )
-        conn.commit()
+    conn.commit()
     _log(actor, "entity_resolution.merge_proposed",
          {"proposal_id": proposal_id, "pair_id": pair_id, "note": note})
     return proposal_id
