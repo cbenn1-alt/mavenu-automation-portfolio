@@ -300,6 +300,27 @@ def ingest_source(
         raise ValueError(f"CSV is missing required columns: {', '.join(missing)}")
     reader.fieldnames = headers
 
+    conn.execute("SAVEPOINT er_contact_ingest")
+    try:
+        stats = _write_contact_ingest(
+            conn, reader=reader, label=label, source_kind=source_kind,
+            actor=actor, moment=moment,
+        )
+        conn.execute("RELEASE SAVEPOINT er_contact_ingest")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT er_contact_ingest")
+            conn.execute("RELEASE SAVEPOINT er_contact_ingest")
+        raise
+    _log(actor, "entity_resolution.ingest", {k: v for k, v in stats.items() if k != "errors"})
+    return stats
+
+
+def _write_contact_ingest(
+    conn: sqlite3.Connection, *, reader: csv.DictReader,
+    label: str, source_kind: str, actor: str, moment: datetime,
+) -> dict[str, Any]:
+    """Write the source, contacts, audit events and run in one transaction."""
     conn.execute(
         "INSERT INTO er_sources (label, source_kind, ingested_at) "
         "VALUES (?, ?, ?) ON CONFLICT(label) DO NOTHING",
@@ -330,36 +351,38 @@ def ingest_source(
             if not raw["name"]:
                 raise ValueError("name is required")
             normalized = _normalized_columns(raw)
-            cur = conn.execute(
-                """
-                INSERT OR IGNORE INTO er_contacts
-                    (source_id, source_row,
-                     raw_name, raw_phone, raw_email, raw_address, raw_zip, raw_notes,
-                     name_norm, name_key, phone_digits, email_norm, address_norm, zip_norm,
-                     created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    source_id, lineno,
-                    raw["name"], raw["phone"], raw["email"], raw["address"],
-                    raw["zip"], raw["notes"],
-                    normalized["name_norm"], normalized["name_key"],
-                    normalized["phone_digits"], normalized["email_norm"],
-                    normalized["address_norm"], normalized["zip_norm"],
-                    moment.isoformat(timespec="seconds"),
-                ),
-            )
-            if cur.rowcount:
-                inserted += 1
-                _record_event(
-                    conn, "contact", cur.lastrowid, "contact.ingested", actor,
-                    None, "active",
-                    {"source": label, "source_row": lineno}, moment,
-                )
-            else:
-                skipped_idempotent += 1
         except ValueError as exc:
             errors.append({"row": lineno, "error": str(exc)})
+            continue
+        cur = conn.execute(
+            """
+            INSERT INTO er_contacts
+                (source_id, source_row,
+                 raw_name, raw_phone, raw_email, raw_address, raw_zip, raw_notes,
+                 name_norm, name_key, phone_digits, email_norm, address_norm, zip_norm,
+                 created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(source_id, source_row) DO NOTHING
+            """,
+            (
+                source_id, lineno,
+                raw["name"], raw["phone"], raw["email"], raw["address"],
+                raw["zip"], raw["notes"],
+                normalized["name_norm"], normalized["name_key"],
+                normalized["phone_digits"], normalized["email_norm"],
+                normalized["address_norm"], normalized["zip_norm"],
+                moment.isoformat(timespec="seconds"),
+            ),
+        )
+        if cur.rowcount:
+            inserted += 1
+            _record_event(
+                conn, "contact", cur.lastrowid, "contact.ingested", actor,
+                None, "active",
+                {"source": label, "source_row": lineno}, moment,
+            )
+        else:
+            skipped_idempotent += 1
 
     stats: dict[str, Any] = {
         "kind": "ingest",
@@ -375,8 +398,6 @@ def ingest_source(
         ("ingest", json.dumps(stats, sort_keys=True), actor,
          moment.isoformat(timespec="seconds")),
     )
-    conn.commit()
-    _log(actor, "entity_resolution.ingest", {k: v for k, v in stats.items() if k != "errors"})
     return stats
 
 

@@ -952,3 +952,42 @@ def test_extended_source_appends_and_audits_under_the_original_label(conn):
     ).fetchone()
     assert (row["label"], row["raw_name"]) == ("first", A_ROWS[1][0])
     assert json.loads(row["detail_json"]) == {"source": "first", "source_row": 2}
+
+
+@pytest.mark.parametrize("outer_transaction", [False, True])
+def test_contact_ingest_audit_failure_is_not_a_rejected_input_row(
+    conn, monkeypatch, outer_transaction,
+):
+    er.ingest_source(conn, label="existing", source_kind="spreadsheet",
+                     csv_text=make_csv(B_ROWS[:1]), actor="test")
+    before_outer = list(conn.iterdump())
+    if outer_transaction:
+        conn.execute("UPDATE er_contacts SET raw_notes = 'caller note' WHERE id = 1")
+    before = list(conn.iterdump())
+    write_event = er._record_event
+    calls = 0
+
+    def fail_second_audit(connection, kind, key, event, *args, **kwargs):
+        nonlocal calls
+        if event == "contact.ingested":
+            calls += 1
+            if calls == 2:
+                raise ValueError("synthetic contact audit failure")
+        return write_event(connection, kind, key, event, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(er, "_record_event", fail_second_audit)
+        with pytest.raises(ValueError, match="synthetic contact audit failure"):
+            er.ingest_source(
+                conn, label="retry", source_kind="spreadsheet", csv_text=make_csv(A_ROWS[:2]),
+            )
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is outer_transaction
+    retry = er.ingest_source(
+        conn, label="retry", source_kind="spreadsheet", csv_text=make_csv(A_ROWS[:2]),
+    )
+    assert (retry["inserted"], retry["skipped_idempotent"], retry["errors"]) == (2, 0, [])
+    assert conn.in_transaction is outer_transaction
+    if outer_transaction:
+        conn.rollback()
+        assert list(conn.iterdump()) == before_outer
