@@ -68,3 +68,9 @@ Reject duplicate column headings and a missing header before recording a
 batch. This prevents a duplicate mapped or unmapped name from silently
 overwriting an earlier source cell. Unique unknown columns retain the
 existing schema-drift handling.
+
+## CSV quoting validation
+
+Unterminated quotes in a header or data row reject the whole upload before
+any KPI writes. Quoted commas and multiline fields still parse, and unknown
+columns use the same validated rows for their quarantine samples.
