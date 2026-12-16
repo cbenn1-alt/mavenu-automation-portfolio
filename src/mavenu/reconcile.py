@@ -26,7 +26,7 @@ import re
 import sqlite3
 import sys
 from datetime import date, datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from decimal import Decimal
 from typing import Any, Mapping, Optional
 
 from .db import utcnow_iso
@@ -78,13 +78,16 @@ def parse_amount_cents(raw: Any) -> int:
     amount = Decimal(text)
     if amount < 0:
         raise ValueError("amount must not be negative")
-    cents = int((amount * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-    return cents
+    # The grammar allows at most two fractional places. Shift the exact
+    # exponent without applying the caller's Decimal arithmetic context.
+    sign, digits, exponent = amount.as_tuple()
+    return int(Decimal((sign, digits, exponent + 2)))
 
 
 def cents_to_decimal(cents: int) -> Decimal:
     """Integer cents back to Decimal dollars. Never returns a float."""
-    return (Decimal(cents) / 100).quantize(Decimal("0.01"))
+    sign, digits, _ = Decimal(cents).as_tuple()
+    return Decimal((sign, digits, -2))
 
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")

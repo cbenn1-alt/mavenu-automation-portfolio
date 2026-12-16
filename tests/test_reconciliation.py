@@ -703,3 +703,18 @@ def test_migration_008_down_step_rolls_back_for_real(conn):
     # Re-apply works cleanly.
     assert run_migrations(conn) == ["008_reconciliation.sql"]
     assert "008_reconciliation.sql" in applied_migrations(conn)
+
+
+def test_cent_conversions_do_not_inherit_caller_precision():
+    from decimal import Inexact, Rounded, localcontext
+
+    with localcontext() as caller:
+        caller.prec = 6
+        caller.traps[Inexact] = True
+        caller.traps[Rounded] = True
+        caller.clear_flags()
+        assert parse_amount_cents("123456789012345.67") == 12345678901234567
+        assert cents_to_decimal(12345678901234567) == Decimal("123456789012345.67")
+        assert cents_to_decimal(-9223372036854775808) == Decimal("-92233720368547758.08")
+        assert cents_to_decimal(0) == Decimal("0.00")
+        assert not any(caller.flags.values())

@@ -20,7 +20,7 @@
 | R12 | Aging report (current / 1–30 / 31–60 / 61–90 / 90+ days) whose bucket totals sum to the outstanding total | Implemented, Tested |
 | R13 | Reconciliation summary where **every total reconciles to source rows**; identity `outstanding − overpaid == invoiced − matched-paid` verified | Implemented, Tested |
 | R14 | Exception aging by age since creation | Implemented, Tested |
-| R15 | Money math in Decimal only; float is never used for amounts | Implemented, Tested |
+| R15 | Money math in Decimal only; float is never used for amounts; cents conversions are exact regardless of caller Decimal settings | Implemented, Tested |
 | R16 | No real financial data anywhere: all fixtures, demos, and amounts are synthetic | Implemented, Tested |
 | R17 | Web UI + JSON API for ingest, match, exception queue, transitions, reports | Implemented, Tested |
 
