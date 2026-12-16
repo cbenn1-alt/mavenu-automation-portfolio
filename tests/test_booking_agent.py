@@ -55,6 +55,39 @@ def run_script(conn, script, adapter=None, policy=None):
     return pid, results
 
 
+def test_start_does_not_reuse_deleted_synthetic_conversation_id(conn):
+    first = ba.start_conversation(conn, now=NOW)
+    removed = ba.start_conversation(conn, now=NOW)
+    assert first["public_id"] == "CONV-000001"
+    assert removed["public_id"] == "CONV-000002"
+    conn.execute("DELETE FROM booking_conversations WHERE public_id = ?", (removed["public_id"],))
+    conn.commit()
+    newest = ba.start_conversation(conn, now=NOW)
+    assert newest["public_id"] == "CONV-000003"
+    with pytest.raises(KeyError):
+        ba.get_conversation(conn, removed["public_id"])
+
+
+def test_start_greeting_failure_does_not_leave_partial_session_or_commit_caller(conn):
+    conn.execute("CREATE TABLE caller_work(value TEXT)")
+    conn.execute("INSERT INTO caller_work VALUES ('keep')")
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_greeting BEFORE INSERT ON booking_turns
+        BEGIN SELECT RAISE(ABORT, 'greeting unavailable'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="greeting unavailable"):
+        ba.start_conversation(conn, now=NOW)
+    assert conn.in_transaction
+    assert conn.execute("SELECT COUNT(*) FROM booking_conversations").fetchone()[0] == 0
+    assert conn.execute("SELECT value FROM caller_work").fetchone()[0] == "keep"
+    conn.execute("DROP TRIGGER fail_greeting")
+    made = ba.start_conversation(conn, now=NOW)
+    assert ba.get_conversation(conn, made["public_id"])["turns"][0]["turn"] == 0
+    conn.rollback()
+    assert conn.execute("SELECT COUNT(*) FROM booking_conversations").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM caller_work").fetchone()[0] == 0
+
+
 def test_confidence_threshold_and_turn_cap_documented():
     assert CONFIDENCE_THRESHOLD == 0.55
     assert MAX_TURNS == 16
