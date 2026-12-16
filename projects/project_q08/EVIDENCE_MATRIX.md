@@ -60,3 +60,10 @@ Creating a local draft and recording its database generation event share one
 SQLite savepoint. A late event failure leaves no unaudited draft and preserves
 any caller-owned work. Generation still produces only a local draft; it cannot
 approve or send a response.
+
+### Queue reconciliation and audit evidence
+
+A synthetic SLA sweep makes its status changes, escalations, and database audit
+events in one write scope. Human queue resolution also saves its state and
+database event together. Late audit failures leave the prior status and any
+caller-owned work intact; the sweep retry does not duplicate breaches.

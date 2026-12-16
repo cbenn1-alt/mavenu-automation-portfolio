@@ -332,6 +332,54 @@ def test_resolve_queue(conn):
         resolve_queue(conn, 99999, actor="owner@example.com")
 
 
+def test_sla_sweep_rolls_back_earlier_entries_on_late_audit_failure(conn):
+    for key in ("atomic-sla-a", "atomic-sla-b"):
+        ingest_event(conn, _event(key, stars=1, body="Terrible."), now=T0)
+    conn.execute("CREATE TABLE caller_work(value TEXT)")
+    conn.execute("INSERT INTO caller_work VALUES ('keep')")
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_second_sla_audit BEFORE INSERT ON review_events
+        WHEN NEW.event_type = 'sla_breached'
+             AND (SELECT COUNT(*) FROM review_escalations) = 2
+        BEGIN SELECT RAISE(ABORT, 'late SLA audit unavailable'); END
+    """)
+    later = T0 + timedelta(hours=5)
+    with pytest.raises(sqlite3.IntegrityError, match="late SLA audit unavailable"):
+        check_sla(conn, now=later)
+    assert conn.in_transaction
+    assert [r["status"] for r in conn.execute("SELECT status FROM review_queues")] == ["open", "open"]
+    assert conn.execute("SELECT COUNT(*) FROM review_escalations").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM review_events WHERE event_type = 'sla_breached'").fetchone()[0] == 0
+    assert conn.execute("SELECT value FROM caller_work").fetchone()[0] == "keep"
+    conn.execute("DROP TRIGGER fail_second_sla_audit")
+    assert len(check_sla(conn, now=later)["breached"]) == 2
+    assert check_sla(conn, now=later)["breached"] == []
+    conn.rollback()
+    assert conn.execute("SELECT COUNT(*) FROM review_escalations").fetchone()[0] == 0
+    assert [r["status"] for r in conn.execute("SELECT status FROM review_queues")] == ["open", "open"]
+
+
+def test_resolution_audit_failure_leaves_queue_open_and_caller_work_pending(conn):
+    ingest_event(conn, _event("atomic-resolution", stars=1, body="Terrible."), now=T0)
+    queue = dict(conn.execute("SELECT * FROM review_queues").fetchone())
+    conn.execute("CREATE TABLE caller_work(value TEXT)")
+    conn.execute("INSERT INTO caller_work VALUES ('keep')")
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_resolution_audit BEFORE INSERT ON review_events
+        WHEN NEW.event_type = 'queue_resolved'
+        BEGIN SELECT RAISE(ABORT, 'resolution audit unavailable'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="resolution audit unavailable"):
+        resolve_queue(conn, queue["id"], actor="synthetic-owner")
+    assert conn.in_transaction
+    assert dict(conn.execute("SELECT * FROM review_queues").fetchone()) == queue
+    assert conn.execute("SELECT value FROM caller_work").fetchone()[0] == "keep"
+    conn.execute("DROP TRIGGER fail_resolution_audit")
+    assert resolve_queue(conn, queue["id"], actor="synthetic-owner")["status"] == "resolved"
+    conn.rollback()
+    assert dict(conn.execute("SELECT * FROM review_queues").fetchone()) == queue
+
+
 def test_queue_summary_and_sla_status(conn):
     ingest_event(conn, _event("q1", stars=1, body="Terrible."), now=T0)
     ingest_event(conn, _event("q2", stars=5, body="Excellent, wonderful!"),
