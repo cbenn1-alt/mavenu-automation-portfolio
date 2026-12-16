@@ -789,6 +789,32 @@ def test_review_unknown_field(conn):
                      actor="op-1", now=NOW)
 
 
+def test_reject_document_rolls_back_state_if_audit_write_fails(conn):
+    load_fixture(conn)
+    doc_id = "DOC-GARBAGE-001"
+    before = get_document(conn, doc_id)
+    history_before = doc_history(conn, doc_id)
+    conn.execute("CREATE TABLE caller_work (note TEXT)")
+    conn.execute("INSERT INTO caller_work VALUES ('keep me')")
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_rejection_audit BEFORE INSERT ON docintel_doc_events
+        WHEN NEW.to_state = 'rejected'
+        BEGIN SELECT RAISE(ABORT, 'rejection audit unavailable'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="rejection audit unavailable"):
+        reject_document(conn, doc_id, actor="operator", now=NOW)
+    assert conn.in_transaction
+    assert get_document(conn, doc_id) == before
+    assert doc_history(conn, doc_id) == history_before
+    assert conn.execute("SELECT note FROM caller_work").fetchone()[0] == "keep me"
+    conn.execute("DROP TRIGGER fail_rejection_audit")
+    assert reject_document(conn, doc_id, actor="operator", now=NOW)["state"] == "rejected"
+    assert doc_history(conn, doc_id)[-1]["to_state"] == "rejected"
+    conn.rollback()
+    assert get_document(conn, doc_id) == before
+    assert doc_history(conn, doc_id) == history_before
+
+
 def test_reject_document_terminal(conn):
     load_fixture(conn)
     doc = reject_document(conn, "DOC-GARBAGE-001", actor="op-1",
