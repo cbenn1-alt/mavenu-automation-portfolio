@@ -630,3 +630,44 @@ def test_operator_action_preserves_caller_transaction(conn, operation, event_typ
     assert mc.call_events(conn, updated["id"])[-1]["event_type"] == event_type
     conn.rollback()
     assert list(conn.iterdump()) == original
+
+
+def test_call_detail_keeps_state_actions_and_audit_on_one_wal_snapshot(conn, settings):
+    assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    mc.ingest_event(conn, event("2026-10-23T10:00:00", C1), now=T0)
+    prior = mc.get_call_detail(conn, "MC-000001")
+
+    class InterleavedRead:
+        committed = False
+
+        def __getattr__(self, name):
+            return getattr(conn, name)
+
+        def execute(self, sql, *args):
+            if not self.committed and "SELECT * FROM call_events" in sql:
+                self.committed = True
+                writer = get_connection(settings.db_path)
+                try:
+                    mc.log_outcome(writer, "MC-000001", "attempted", "synthetic-reviewer", now=T0)
+                finally:
+                    writer.close()
+            return conn.execute(sql, *args)
+
+    reader = InterleavedRead()
+    assert mc.get_call_detail(reader, "MC-000001") == prior
+    assert reader.committed and not conn.in_transaction
+    fresh = mc.get_call_detail(conn, "MC-000001")
+    assert fresh["state"] == "attempted"
+    assert fresh["allowed_transitions"] == ["connected", "lost"]
+    assert fresh["events"][-1]["event_type"] == "call.attempted"
+
+
+def test_call_detail_preserves_caller_transaction(conn):
+    conn.execute("BEGIN")
+    mc.ingest_event(conn, event("2026-10-23T10:00:00", C1), now=T0)
+    assert mc.get_call_detail(conn, "MC-000001")["state"] == "pending"
+    assert mc.get_call_detail(conn, "missing") is None
+    assert conn.in_transaction
+    conn.rollback()
+    assert mc.get_call_detail(conn, "MC-000001") is None
+    assert not conn.in_transaction

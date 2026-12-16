@@ -65,7 +65,7 @@ from .templates import TemplateRenderError
 from .urgency import DeterministicDemoScorer
 from .validation import SERVICES, ValidationError
 from .workflow import (
-    CALL_WORKFLOW, ESTIMATE_WORKFLOW, InvalidTransition, LEAD_WORKFLOW,
+    ESTIMATE_WORKFLOW, InvalidTransition, LEAD_WORKFLOW,
     REQUEST_WORKFLOW, EXCEPTION_WORKFLOW,
 )
 
@@ -9684,13 +9684,13 @@ with an optional <code>Idempotency-Key</code> header. See
     def q01_detail(self, public_id: str):
         conn = self._conn()
         try:
-            call = mc_service.get_call(conn, public_id)
+            call = mc_service.get_call_detail(conn, public_id)
             if call is None:
                 return _html(404, "Not found", "<p>No such missed call.</p>")
-            events = mc_service.call_events(conn, call["id"])
+            events = call["events"]
         finally:
             conn.close()
-        allowed = sorted(CALL_WORKFLOW.allowed_from(call["state"]))
+        allowed = call["allowed_transitions"]
         trans_opts = "".join(f'<option value="{s}">{s}</option>' for s in allowed)
         outcome_form = (
             f"""<form method="post" action="/project_q01/calls/{call['public_id']}">
@@ -9836,11 +9836,9 @@ High-urgency pending: <strong>{s['high_urgency_pending']}</strong></p></div>
     def api_get_call(self, public_id: str):
         conn = self._conn()
         try:
-            call = mc_service.get_call(conn, public_id)
+            call = mc_service.get_call_detail(conn, public_id)
             if call is None:
                 return _json(404, _error_envelope("not_found", f"No call {public_id!r}."))
-            call["events"] = mc_service.call_events(conn, call["id"])
-            call["allowed_transitions"] = sorted(CALL_WORKFLOW.allowed_from(call["state"]))
         finally:
             conn.close()
         return _json(200, call)

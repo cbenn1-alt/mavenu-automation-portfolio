@@ -502,6 +502,23 @@ def call_events(conn: sqlite3.Connection, call_id: int) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def get_call_detail(conn: sqlite3.Connection, public_id: str) -> Optional[dict]:
+    """Read a call, its history and state-dependent options together."""
+    conn.execute("SAVEPOINT missed_call_detail")
+    try:
+        call = get_call(conn, public_id)
+        if call is not None:
+            call["events"] = call_events(conn, call["id"])
+            call["allowed_transitions"] = sorted(CALL_WORKFLOW.allowed_from(call["state"]))
+        conn.execute("RELEASE SAVEPOINT missed_call_detail")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT missed_call_detail")
+            conn.execute("RELEASE SAVEPOINT missed_call_detail")
+        raise
+    return call
+
+
 # ---------------------------------------------------------------------------
 # Queue, claim/assign, outcomes
 # ---------------------------------------------------------------------------
