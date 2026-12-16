@@ -573,3 +573,32 @@ def test_csv_skips_surplus_cells_and_reports_physical_start_lines(conn, keyed):
     assert [row["row"] for row in result["errors"]] == [5, 6]
     assert [set(row["fields"]) for row in result["errors"]] == [{"columns"}, {"timestamp"}]
     assert mc.get_call(conn, result["first_public_id"])["transcript"] == "water, leak\r\nplease help"
+
+
+@pytest.mark.parametrize("keyed", [False, True])
+@pytest.mark.parametrize("header_error", [False, True])
+def test_csv_framing_error_does_not_import_valid_prefix(conn, keyed, header_error):
+    raw = ('timestamp,"unfinished header\r\n' if header_error else
+           "timestamp,caller_id,transcript\r\n"
+           f'2026-10-23T10:00:00,{C1},"line one\r\nline two"\r\n'
+           "\r\n"
+           f'2026-10-23T11:00:00,{C2},"unfinished\r\nstill open')
+    if keyed:
+        response = mc.ingest_with_idempotency(
+            conn, raw, is_csv=True, idempotency_key="csv-framing", now=T0,
+        )
+        result = response["body"]
+        replay = mc.ingest_with_idempotency(
+            conn, "uninspected", is_csv=True, idempotency_key="csv-framing", now=T0,
+        )
+        assert replay == {**response, "replayed": True}
+    else:
+        result = mc.ingest_csv(conn, raw, now=T0)
+    assert result == {
+        "accepted": 0, "duplicates": 0, "rejected": 1,
+        "errors": [{"row": 1 if header_error else 5, "fields": {"csv": "Malformed CSV record."}}],
+        "first_public_id": None,
+    }
+    assert conn.execute("SELECT COUNT(*) FROM missed_calls").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM call_events").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM call_idempotency_keys").fetchone()[0] == int(keyed)
