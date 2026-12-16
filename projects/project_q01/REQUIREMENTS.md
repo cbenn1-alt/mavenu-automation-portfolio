@@ -89,3 +89,12 @@ call records** — no telephony integration.
 Real telephony hookup, actual SMS/voice notifications, TCPA-compliance
 review (required before any real callback deployment — get counsel),
 authenticated multi-user access, scheduled sweep execution.
+
+### Durable intake replay
+
+Keyed JSON/CSV intake saves accepted calls, database audit, and the cached
+status/body together. Active keys replay the first stored status/body without
+ingestion; the HTTP adapter retains its 200 replay marker. The existing TTL
+and CSV validation skips are unchanged. A failed cache write rolls back the
+intake, leaving caller-owned work unchanged. Process logs are not commit
+evidence. No live telephony is involved.

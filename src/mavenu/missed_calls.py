@@ -21,6 +21,7 @@ import json
 import re
 import sqlite3
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Optional
 
@@ -167,6 +168,7 @@ def _record_call_event(
     to_state: Optional[str] = None,
     detail: Optional[dict[str, Any]] = None,
     created: Optional[str] = None,
+    *, commit: bool = True,
 ) -> int:
     # ``created`` is injectable so frozen-clock tests get exact timestamps;
     # production callers leave it None (real wall clock).
@@ -181,7 +183,8 @@ def _record_call_event(
         (call_id, event_type, actor, from_state, to_state, detail_json, created),
     )
     event_id = cur.lastrowid
-    conn.commit()
+    if commit:
+        conn.commit()
     print(
         json.dumps(
             {
@@ -222,6 +225,26 @@ def _repeat_count(conn: sqlite3.Connection, caller_hash: str, missed_at: str) ->
     return row["c"]
 
 
+@contextmanager
+def _intake_write(conn: sqlite3.Connection):
+    nested = conn.in_transaction
+    conn.execute("SAVEPOINT missed_call_intake" if nested else "BEGIN IMMEDIATE")
+    try:
+        yield
+        if nested:
+            conn.execute("RELEASE SAVEPOINT missed_call_intake")
+        else:
+            conn.commit()
+    except BaseException:
+        if conn.in_transaction:
+            if nested:
+                conn.execute("ROLLBACK TO SAVEPOINT missed_call_intake")
+                conn.execute("RELEASE SAVEPOINT missed_call_intake")
+            else:
+                conn.rollback()
+        raise
+
+
 def ingest_event(
     conn: sqlite3.Connection,
     raw: Mapping[str, Any],
@@ -237,6 +260,15 @@ def ingest_event(
     An event with the same caller + timestamp as an existing row is a
     duplicate: no new row is created and the original is reported.
     """
+    with _intake_write(conn):
+        return _ingest_event(conn, raw, source=source, actor=actor, scorer=scorer, now=now)
+
+
+def _ingest_event(
+    conn: sqlite3.Connection, raw: Mapping[str, Any], *,
+    source: str = "webhook", actor: str = "system",
+    scorer: Optional[UrgencyScorer] = None, now: Optional[datetime] = None,
+) -> dict:
     scorer = scorer or DeterministicDemoScorer()
     cleaned = normalize_event(raw)  # raises ValidationError; nothing stored
     now_iso = _now_or(now).isoformat()
@@ -250,7 +282,7 @@ def ingest_event(
         _record_call_event(
             conn, existing["id"], existing["public_id"],
             "call.duplicate_received", actor,
-            detail={"dedup_key": dedup_key, "source": source},
+            detail={"dedup_key": dedup_key, "source": source}, commit=False,
         )
         return {
             "call_id": existing["id"],
@@ -293,16 +325,15 @@ def ingest_event(
     call_id = cur.lastrowid
     public_id = f"MC-{call_id:06d}"
     conn.execute("UPDATE missed_calls SET public_id = ? WHERE id = ?", (public_id, call_id))
-    conn.commit()
 
     _record_call_event(
         conn, call_id, public_id, "call.received", actor, to_state="pending",
-        detail={"source": source, "repeat_count": repeat, "dedup_key": dedup_key},
+        detail={"source": source, "repeat_count": repeat, "dedup_key": dedup_key}, commit=False,
     )
     _record_call_event(
         conn, call_id, public_id, "call.scored", "system", to_state="pending",
         detail={"score": urgency.score, "scorer": urgency.scorer,
-                "reasons": list(urgency.reasons), "flags": flags},
+                "reasons": list(urgency.reasons), "flags": flags}, commit=False,
     )
     return {
         "call_id": call_id,
@@ -330,6 +361,16 @@ def ingest_csv(
     Row-level failures never abort the batch: accepted rows are stored,
     failures are returned with their row number and field errors.
     """
+    return _ingest_csv(conn, text, source=source, actor=actor, scorer=scorer, now=now)
+
+
+def _ingest_csv(
+    conn: sqlite3.Connection, text: str, *,
+    source: str = "csv", actor: str = "system",
+    scorer: Optional[UrgencyScorer] = None, now: Optional[datetime] = None,
+    atomic: bool = False,
+) -> dict:
+    ingest_row = _ingest_event if atomic else ingest_event
     scorer = scorer or DeterministicDemoScorer()
     reader = csv.DictReader(io.StringIO(text or ""))
     accepted, duplicates = 0, 0
@@ -337,7 +378,7 @@ def ingest_csv(
     first_row_public_id: Optional[str] = None
     for lineno, row in enumerate(reader, start=2):
         try:
-            result = ingest_event(
+            result = ingest_row(
                 conn, row, source=source, actor=actor, scorer=scorer, now=now
             )
         except ValidationError as exc:
@@ -368,7 +409,6 @@ def _get_idempotency(conn: sqlite3.Connection, key: str, ttl_hours: int) -> Opti
     created = datetime.fromisoformat(row["created_at"])
     if datetime.now(timezone.utc) - created > timedelta(hours=ttl_hours):
         conn.execute("DELETE FROM call_idempotency_keys WHERE key = ?", (key,))
-        conn.commit()
         return None
     return {
         "status": row["response_status"],
@@ -386,7 +426,6 @@ def _store_idempotency(conn: sqlite3.Connection, key: str, status: int, body: di
         """,
         (key, status, json.dumps(body, sort_keys=True), utcnow_iso()),
     )
-    conn.commit()
 
 
 def ingest_with_idempotency(
@@ -400,19 +439,19 @@ def ingest_with_idempotency(
 ) -> dict:
     """Idempotent ingestion wrapper: a repeated key replays the original
     response without creating duplicate business records."""
-    if idempotency_key:
+    if not idempotency_key:
+        body = ingest_csv(conn, raw_or_csv, **kwargs) if is_csv else ingest_event(
+            conn, raw_or_csv, **kwargs)
+        return {"status": 201, "body": body, "replayed": False}
+
+    with _intake_write(conn):
         hit = _get_idempotency(conn, idempotency_key, ttl_hours)
         if hit is not None:
             return hit
-    if is_csv:
-        body = ingest_csv(conn, raw_or_csv, **kwargs)
-        status = 201
-    else:
-        body = ingest_event(conn, raw_or_csv, **kwargs)
-        status = 201
-    if idempotency_key:
-        _store_idempotency(conn, idempotency_key, status, body)
-    return {"status": status, "body": body, "replayed": False}
+        body = _ingest_csv(conn, raw_or_csv, atomic=True, **kwargs) if is_csv else _ingest_event(
+            conn, raw_or_csv, **kwargs)
+        _store_idempotency(conn, idempotency_key, 201, body)
+        return {"status": 201, "body": body, "replayed": False}
 
 
 # ---------------------------------------------------------------------------

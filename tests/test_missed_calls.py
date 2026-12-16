@@ -460,3 +460,87 @@ def test_dashboard_does_not_commit_caller_work(conn):
     assert conn.execute(
         "SELECT COUNT(*) FROM sqlite_master WHERE name = 'dashboard_caller_work'"
     ).fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("is_csv", [False, True])
+def test_idempotent_intake_rolls_back_on_response_insert_failure(conn, nested, is_csv):
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_call_response BEFORE INSERT ON call_idempotency_keys
+        BEGIN SELECT RAISE(ABORT, 'synthetic response failure'); END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("BEGIN")
+        conn.execute("CREATE TABLE call_caller_work (value INTEGER)")
+    before = list(conn.iterdump())
+    data = (f"timestamp,caller_id\n2026-10-23T10:00:00,{C1}\ninvalid,{C2}\n"
+            if is_csv else event("2026-10-23T10:00:00", C1))
+    args = {"idempotency_key": "atomic-intake", "is_csv": is_csv, "now": T0}
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic response failure"):
+        mc.ingest_with_idempotency(conn, data, **args)
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+    conn.execute("DROP TRIGGER fail_call_response")
+    success = mc.ingest_with_idempotency(conn, data, **args)
+    if is_csv:
+        assert (success["body"]["accepted"], success["body"]["rejected"]) == (1, 1)
+    assert mc.ingest_with_idempotency(conn, None, **args) == {**success, "replayed": True}
+    assert conn.execute("SELECT COUNT(*) FROM missed_calls").fetchone()[0] == 1
+    assert conn.execute("SELECT COUNT(*) FROM call_events").fetchone()[0] == 2
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
+
+
+def test_idempotency_worker_that_locks_second_replays_first_response(conn, settings):
+    writer = get_connection(settings.db_path)
+
+    class InterleavedIntake:
+        first = None
+
+        def __getattr__(self, name):
+            return getattr(conn, name)
+
+        def execute(self, sql, *args):
+            if sql == "BEGIN IMMEDIATE" and self.first is None:
+                self.first = mc.ingest_with_idempotency(
+                    writer, event("2026-10-23T10:00:00", C1),
+                    idempotency_key="overlap", now=T0,
+                )
+            return conn.execute(sql, *args)
+
+    try:
+        waiting = InterleavedIntake()
+        replay = mc.ingest_with_idempotency(
+            waiting, event("2026-10-23T11:00:00", C2),
+            idempotency_key="overlap", now=T0,
+        )
+        assert waiting.first is not None
+        assert replay == {**waiting.first, "replayed": True}
+        assert conn.execute("SELECT COUNT(*) FROM missed_calls").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM call_events").fetchone()[0] == 2
+    finally:
+        writer.close()
+
+
+def test_failed_intake_does_not_erase_expired_key(conn):
+    first = mc.ingest_with_idempotency(
+        conn, event("2026-10-23T10:00:00", C1), idempotency_key="expired", now=T0,
+    )
+    conn.execute("UPDATE call_idempotency_keys SET created_at = '2000-01-01T00:00:00+00:00'")
+    conn.commit()
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_refreshed_key BEFORE INSERT ON call_idempotency_keys
+        BEGIN SELECT RAISE(ABORT, 'synthetic expired key failure'); END
+    """)
+    before = list(conn.iterdump())
+    next_request = event("2026-10-23T11:00:00", C2)
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic expired key failure"):
+        mc.ingest_with_idempotency(conn, next_request, idempotency_key="expired", now=T0)
+    assert list(conn.iterdump()) == before
+    conn.execute("DROP TRIGGER fail_refreshed_key")
+    second = mc.ingest_with_idempotency(conn, next_request, idempotency_key="expired", now=T0)
+    assert not second["replayed"]
+    assert second["body"]["call_id"] != first["body"]["call_id"]
