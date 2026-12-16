@@ -435,6 +435,25 @@ def send_log(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def read_outbox(
+    conn: sqlite3.Connection, *, operator_view: bool = False,
+) -> tuple[list[dict], list[dict], dict[int, str], list[dict]]:
+    """Read queue and attempts from a single snapshot; include operator context on request."""
+    conn.execute("SAVEPOINT estimate_outbox_read")
+    try:
+        rows = outbox(conn)
+        log = send_log(conn)
+        suppressed = outbox_suppression_labels(conn, rows) if operator_view else {}
+        rules = list_rules(conn) if operator_view else []
+        conn.execute("RELEASE SAVEPOINT estimate_outbox_read")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT estimate_outbox_read")
+            conn.execute("RELEASE SAVEPOINT estimate_outbox_read")
+        raise
+    return rows, log, suppressed, rules
+
+
 def flush_outbox(
     conn: sqlite3.Connection,
     adapter: Optional[MessageAdapter] = None,

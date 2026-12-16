@@ -158,3 +158,7 @@ In browser outbox and estimate detail, the terminal storage state is labeled
 “Suppressed” only when the same estimate and outbox row have a matching durable
 suppression event and no recorded adapter attempt. Legacy failures remain
 labeled as failures. Storage and JSON continue to use the existing status.
+
+The browser outbox and JSON outbox endpoint read queue rows and logged attempts
+from one SQLite snapshot. The browser's suppression evidence and active rules
+share that snapshot. The JSON fields, ordering, and row limits are unchanged.

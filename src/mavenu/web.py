@@ -10076,10 +10076,7 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
     def q02_outbox(self):
         conn = self._conn()
         try:
-            rows = cadence_service.outbox(conn)
-            suppressed = cadence_service.outbox_suppression_labels(conn, rows)
-            log = cadence_service.send_log(conn)
-            rules = cadence_service.list_rules(conn)
+            rows, log, suppressed, rules = cadence_service.read_outbox(conn, operator_view=True)
         finally:
             conn.close()
         rule_line = ", ".join(
@@ -10812,8 +10809,7 @@ every flagged customer, its reason, and the events.</p>
     def api_q02_outbox(self):
         conn = self._conn()
         try:
-            rows = cadence_service.outbox(conn)
-            log = cadence_service.send_log(conn)
+            rows, log, _, _ = cadence_service.read_outbox(conn)
         finally:
             conn.close()
         return _json(200, {"outbox": rows, "send_log": log})
