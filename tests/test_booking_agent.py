@@ -927,3 +927,27 @@ def test_empty_availability_keeps_existing_handoff_reason(conn):
         "the booking system returned no availability; a human will follow up"
     )
     assert ba.list_bookings(conn) == []
+
+
+@pytest.mark.parametrize("invalid_availability", [None, {}, {0: {"slot_id": "x", "when": "noon"}}, ()])
+def test_nonlist_availability_hands_off_without_booking(conn, invalid_availability):
+    class InvalidAvailabilityAdapter(DemoBookingAdapter):
+        checks = 0
+
+        def get_availability(self, window_hint):
+            self.checks += 1
+            return invalid_availability
+
+        def create_booking(self, payload):
+            pytest.fail("Invalid availability must never reach create_booking")
+
+    adapter = InvalidAvailabilityAdapter()
+    pid, states = run_script(conn, HAPPY_SCRIPT[:-1], adapter=adapter)
+    assert adapter.checks == 1
+    assert states[-1]["state"] == HANDOFF
+    assert states[-1]["handoff_reason"] == "booking_failed"
+    assert ba.get_conversation(conn, pid)["booking_ref"] is None
+    assert ba.handoff_queue(conn)[0]["reason_detail"] == (
+        "the booking system returned invalid availability; a human will follow up"
+    )
+    assert ba.list_bookings(conn) == []
