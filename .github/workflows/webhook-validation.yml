@@ -48,3 +48,5 @@ jobs:
         run: python -m pytest -q tests/test_reconciliation.py tests/test_reconciliation_api.py
       - name: Run synthetic document extraction service and WSGI tests
         run: python -m pytest -q tests/test_docintel.py tests/test_docintel_api.py
+      - name: Run synthetic booking service and WSGI tests
+        run: python -m pytest -q tests/test_booking_agent.py tests/test_booking_agent_api.py
