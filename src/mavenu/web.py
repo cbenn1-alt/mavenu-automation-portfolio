@@ -149,6 +149,13 @@ def _page(title: str, body: str) -> bytes:
     return html.encode("utf-8")
 
 
+def _q02_outbox_status(row: dict, suppressed: dict[int, str]) -> str:
+    reason = suppressed.get(row["id"])
+    if reason:
+        return f"<span class='state'>Suppressed</span> {html.escape(reason)}"
+    return f"<span class='state'>{html.escape(row['status'])}</span>"
+
+
 def _json(status: int, payload: Any) -> tuple[int, list, bytes]:
     return status, [("Content-Type", "application/json")], json.dumps(payload).encode()
 
@@ -9980,6 +9987,7 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
             if detail is None:
                 return _html(404, "Not found", "<p>No such estimate.</p>")
             estimate, events, queued = detail
+            suppressed = cadence_service.outbox_suppression_labels(conn, queued, events=events)
         finally:
             conn.close()
         allowed = sorted(ESTIMATE_WORKFLOW.allowed_from(estimate["state"]))
@@ -10014,7 +10022,7 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
         ob_rows = "".join(
             f"<tr><td>{r['id']}</td><td>step {r['step_index']}</td>"
             f"<td>{html.escape(r['template_name'])} v{r['template_version']}</td>"
-            f"<td><span class='state'>{r['status']}</span></td>"
+            f"<td>{_q02_outbox_status(r, suppressed)}</td>"
             f"<td><code>{html.escape(r['idempotency_key'])}</code></td></tr>"
             for r in queued
         ) or '<tr><td colspan="5"><em>No outbox rows for this estimate.</em></td></tr>'
@@ -10069,6 +10077,7 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
         conn = self._conn()
         try:
             rows = cadence_service.outbox(conn)
+            suppressed = cadence_service.outbox_suppression_labels(conn, rows)
             log = cadence_service.send_log(conn)
             rules = cadence_service.list_rules(conn)
         finally:
@@ -10080,7 +10089,7 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
         ob = "".join(
             f"<tr><td>{r['id']}</td><td>{r['estimate_id']}</td>"
             f"<td>step {r['step_index']}</td><td>{r['template_name']} v{r['template_version']}</td>"
-            f"<td><span class='state'>{r['status']}</span></td>"
+            f"<td>{_q02_outbox_status(r, suppressed)}</td>"
             f"<td><code>{r['idempotency_key']}</code></td>"
             f"<td>{r['created_at']}</td></tr>"
             for r in rows
@@ -10092,8 +10101,9 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
         ) or '<tr><td colspan="5"><em>No sends logged yet.</em></td></tr>'
         body = f"""
 <p>The outbox is <strong>not a mail server</strong>: rows are rendered
-follow-ups waiting on the send adapter. v1's adapter is a stub — flushing
-writes a send-log row and delivers nothing.</p>
+follow-ups waiting on the send adapter. v1's adapter is a stub: eligible
+attempts are logged and nothing is delivered. Suppressed rows never reach
+the adapter.</p>
 <div class="card"><h2>Active cadence rules</h2><p>{rule_line}</p>
 <form method="post" action="/project_q02/cadence-run" style="display:inline">
 <p><button type="submit">Run cadence now</button></p></form></div>

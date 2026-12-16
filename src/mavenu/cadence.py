@@ -379,6 +379,55 @@ def outbox(conn: sqlite3.Connection, *, status: Optional[str] = None,
     return [dict(r) for r in rows]
 
 
+def outbox_suppression_labels(
+    conn: sqlite3.Connection, rows: list[dict], *, events: Optional[list[dict]] = None,
+) -> dict[int, str]:
+    """Resolve browser-only labels from matching durable local audit evidence."""
+    labels = {
+        "unsubscribed": "Customer opted out.",
+        "estimate_not_open": "Estimate is no longer open.",
+    }
+    candidates = {
+        row["id"]: row["estimate_id"] for row in rows
+        if row["status"] == "failed" and row["sent_at"] is None
+    }
+    if not candidates:
+        return {}
+    placeholders = ",".join("?" for _ in candidates)
+    attempts = {
+        row["outbox_id"] for row in conn.execute(
+            f"SELECT outbox_id FROM send_log WHERE outbox_id IN ({placeholders})",
+            tuple(candidates),
+        )
+    }
+    if events is None:
+        estimate_ids = sorted(set(candidates.values()))
+        placeholders = ",".join("?" for _ in estimate_ids)
+        events = [dict(row) for row in conn.execute(
+            f"""SELECT estimate_id, event_type, detail FROM estimate_events
+                WHERE event_type = 'estimate.followup_suppressed'
+                  AND estimate_id IN ({placeholders}) ORDER BY id""",
+            estimate_ids,
+        )]
+    result = {}
+    for event in events:
+        if event["event_type"] != "estimate.followup_suppressed":
+            continue
+        try:
+            detail = json.loads(event["detail"] or "null")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(detail, dict):
+            continue
+        outbox_id, reason = detail.get("outbox_id"), detail.get("reason")
+        if (type(outbox_id) is int and isinstance(reason, str)
+                and outbox_id not in attempts
+                and candidates.get(outbox_id) == event["estimate_id"]
+                and reason in labels):
+            result[outbox_id] = labels[reason]
+    return result
+
+
 def send_log(conn: sqlite3.Connection, limit: int = 100) -> list[dict]:
     rows = conn.execute(
         "SELECT * FROM send_log ORDER BY id ASC LIMIT ?", (limit,)

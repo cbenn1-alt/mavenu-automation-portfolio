@@ -394,3 +394,38 @@ def test_q02_browser_labels_render_as_literal_text(app):
     assert status == 200 and b"Field &amp; Desk &lt;Team&gt;" in report
     status, _, body = api(app, "GET", f"/api/estimates/{pid}")
     assert status == 200 and json.loads(body)["customer_name"] == form["customer_name"]
+
+
+@pytest.mark.parametrize("stop,reason", [
+    ("unsubscribe", b"Customer opted out."),
+    ("accepted", b"Estimate is no longer open."),
+])
+def test_q02_browser_labels_only_durably_suppressed_rows(app, settings, stop, reason):
+    suppressed = create_sent(app, settings, days_ago=3)
+    legacy = create_sent(app, settings, days_ago=3)
+    conn = app._conn()
+    try:
+        queued = cadence.run_cadence(conn, now=T0)["queued"]
+        assert len(queued) == 2
+        conn.execute("UPDATE estimate_outbox SET status = 'failed' WHERE estimate_id = ?",
+                     (legacy["id"],))
+        conn.commit()
+        if stop == "unsubscribe":
+            es.set_unsubscribed(conn, suppressed["public_id"], "reviewer", now=T0)
+        else:
+            es.transition_estimate(conn, suppressed["public_id"], "accepted", "reviewer", now=T0)
+        assert cadence.flush_outbox(conn, now=T0) == []
+        assert cadence.send_log(conn) == []
+    finally:
+        conn.close()
+
+    status, _, outbox = wsgi_call(app, "GET", "/project_q02/outbox")
+    assert status == 200
+    assert outbox.count(b">Suppressed</span> " + reason) == 1
+    assert outbox.count(b">failed</span>") == 1
+    for estimate, label in [(suppressed, b">Suppressed</span>"), (legacy, b">failed</span>")]:
+        status, _, detail = wsgi_call(app, "GET", f"/project_q02/estimates/{estimate['public_id']}")
+        assert status == 200 and label in detail
+    status, _, body = api(app, "GET", "/api/estimates/outbox")
+    assert status == 200
+    assert [row["status"] for row in json.loads(body)["outbox"]] == ["failed", "failed"]
