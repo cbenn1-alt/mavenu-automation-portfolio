@@ -55,7 +55,8 @@ see EVIDENCE_MATRIX.md).
     This does not make a future external booking provider transactional.
 14. **Handoff queue**: escalation packages (reason + detail + masked
     transcript + masked slots) listed newest-first; claim/resolve
-    workflow for the human operator.
+    workflow for the human operator. Status changes preserve the caller's
+    transaction boundary.
 15. **PII masking**: caller text and slot values masked before storage
     (phones, emails, minimized names); raw PII never persisted.
 16. **Retention**: closed conversations lose transcript text and slot
