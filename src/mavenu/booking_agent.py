@@ -571,8 +571,11 @@ def _complete_booking(
         slot_id, slot_when = offer
         payload.update(slot_id=slot_id, slot_when=slot_when)
         ref = adapter.create_booking(payload)
-    except BookingError as exc:
-        detail = (str(exc) if offer is None else f"booking adapter '{adapter.name}' failed: {exc}")
+    except BookingError:
+        detail = (
+            "no recorded confirmation offer" if offer is None
+            else "the booking system could not confirm the booking; a human will follow up"
+        )
     else:
         detail = None if isinstance(ref, str) and ref.strip() else (
             "the booking system did not return a valid confirmation reference"

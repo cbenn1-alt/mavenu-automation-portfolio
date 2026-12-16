@@ -41,8 +41,9 @@ see EVIDENCE_MATRIX.md).
     reference. A missing or invalid reference is not treated as a local
     confirmation: it hands off, saves no booking, and does not retry.
     A missing confirmation does not establish what a future provider did.
-    Adapter failure preserves the conversation and hands off
-    (`booking_failed`); zero bookings without adapter confirmation. The
+    Known adapter confirmation failures preserve the conversation and hand off
+    (`booking_failed`) with a fixed explanation, not provider exception text
+    or the adapter name; zero local bookings without adapter confirmation. The
     adapter receives the ID and display time from the preceding confirmation
     prompt; the booked time is not the caller’s preference. A missing offer
     hands off without calling the booking adapter.
