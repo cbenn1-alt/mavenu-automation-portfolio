@@ -873,3 +873,23 @@ PAY-TIE,,Fixture Payer,100.00,2026-10-23,
     assert reviews[0]["detail"]["tied_best_candidates"] == 2
     assert {c["invoice_id"] for c in reviews[0]["detail"]["candidates"]} == {"INV-101", "INV-102"}
     assert {c["score"] for c in reviews[0]["detail"]["candidates"]} == {"0.80"}
+
+
+@pytest.mark.parametrize("ingest,header,row,table", [
+    (ingest_invoices, "invoice_id,customer,amount,issued_date,due_date", "I-1,Fixture,10.00,2026-10-01,2026-10-23", "recon_invoices"),
+    (ingest_payments, "payment_id,invoice_ref,customer,amount,paid_date,note", "P-1,I-1,Fixture,10.00,2026-10-23,", "recon_payments"),
+])
+def test_reconciliation_csv_preserves_column_mapping(conn, ingest, header, row, table):
+    bad_header = ingest(conn, f"{header},amount\n{row},999.00\n", now=NOW)
+    assert bad_header["inserted"] == 0
+    assert bad_header["errors"][0]["row"] == 0
+    assert "duplicate" in bad_header["errors"][0]["fatal"].lower()
+    assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+
+    malformed_then_valid = ingest(conn, f"{header}\n{row},999.00\n{row}\n", now=NOW)
+    assert malformed_then_valid["inserted"] == 1
+    assert malformed_then_valid["skipped_idempotent"] == 0
+    assert malformed_then_valid["errors"][0]["row"] == 1
+    assert "surplus" in malformed_then_valid["errors"][0]["columns"].lower()
+    record = conn.execute(f"SELECT amount_cents, source_row FROM {table}").fetchone()
+    assert tuple(record) == (1000, 2)

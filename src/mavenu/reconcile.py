@@ -25,6 +25,7 @@ import json
 import re
 import sqlite3
 import sys
+from collections import Counter
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
@@ -136,6 +137,11 @@ def _validate_header(fieldnames: list[str] | None, expected: tuple[str, ...]) ->
     """Return a fatal error dict when the header is missing/empty, else None."""
     if not fieldnames:
         return {"fatal": "CSV must have a header row."}
+    if any(not name.strip() for name in fieldnames):
+        return {"fatal": "CSV headers must not be blank."}
+    duplicates = [name for name, count in Counter(fieldnames).items() if count > 1]
+    if duplicates:
+        return {"fatal": f"Duplicate CSV columns: {', '.join(duplicates)}."}
     missing = [c for c in expected if c not in fieldnames]
     if missing:
         return {"fatal": f"Missing required columns: {', '.join(missing)}."}
@@ -186,6 +192,9 @@ def _ingest_invoices(conn, csv_text, actor, now):
         return result
 
     for lineno, raw in enumerate(reader, start=1):
+        if None in raw:
+            result["errors"].append({"row": lineno, "columns": "Surplus CSV cells."})
+            continue
         errors: dict[str, str] = {}
         invoice_id, s1 = sanitize_cell(raw.get("invoice_id"))
         customer, s2 = sanitize_cell(raw.get("customer"))
@@ -297,6 +306,9 @@ def _ingest_payments(conn, csv_text, actor, now, events):
 
     seen_in_batch: set[str] = set()
     for lineno, raw in enumerate(reader, start=1):
+        if None in raw:
+            result["errors"].append({"row": lineno, "columns": "Surplus CSV cells."})
+            continue
         errors: dict[str, str] = {}
         payment_id, s1 = sanitize_cell(raw.get("payment_id"))
         invoice_ref, s2 = sanitize_cell(raw.get("invoice_ref"))
