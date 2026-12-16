@@ -53,3 +53,10 @@ A human approve/reject decision and its database audit event share one SQLite
 write scope. Failed event insertion preserves the prior draft and any
 caller-owned work; retry records exactly one decision. Approval is still a
 local state change only, with no send or posting action.
+
+### Generated draft persistence
+
+Creating a local draft and recording its database generation event share one
+SQLite savepoint. A late event failure leaves no unaudited draft and preserves
+any caller-owned work. Generation still produces only a local draft; it cannot
+approve or send a response.

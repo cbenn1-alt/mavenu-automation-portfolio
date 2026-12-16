@@ -523,22 +523,29 @@ def generate_draft(
         raise ReviewError(f"Unknown template {template_name!r}.")
     if tone not in _TONES:
         raise ReviewError(f"Unknown tone {tone!r}; expected one of {_TONES}.")
-    review = conn.execute(
-        "SELECT id FROM reviews WHERE id = ?", (review_id,)).fetchone()
-    if not review:
-        raise ReviewError(f"No review {review_id}.")
-    body = DRAFT_TEMPLATES[template_name][tone]
-    now_iso = utcnow_iso()
-    cur = conn.execute(
-        """INSERT INTO review_drafts (review_id, template_name, tone, body,
-                                      status, created_by, created_at)
-           VALUES (?, ?, ?, ?, 'draft', ?, ?)""",
-        (review_id, template_name, tone, body, created_by, now_iso),
-    )
-    _record_event(conn, review_id, "draft_generated", created_by,
-                  {"draft_id": cur.lastrowid, "template": template_name,
-                   "tone": tone})
-    conn.commit()
+    conn.execute("SAVEPOINT review_draft_generation")
+    try:
+        review = conn.execute(
+            "SELECT id FROM reviews WHERE id = ?", (review_id,)).fetchone()
+        if not review:
+            raise ReviewError(f"No review {review_id}.")
+        body = DRAFT_TEMPLATES[template_name][tone]
+        now_iso = utcnow_iso()
+        cur = conn.execute(
+            """INSERT INTO review_drafts (review_id, template_name, tone, body,
+                                          status, created_by, created_at)
+               VALUES (?, ?, ?, ?, 'draft', ?, ?)""",
+            (review_id, template_name, tone, body, created_by, now_iso),
+        )
+        _record_event(conn, review_id, "draft_generated", created_by,
+                      {"draft_id": cur.lastrowid, "template": template_name,
+                       "tone": tone})
+        conn.execute("RELEASE SAVEPOINT review_draft_generation")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT review_draft_generation")
+            conn.execute("RELEASE SAVEPOINT review_draft_generation")
+        raise
     return {"draft_id": cur.lastrowid, "body": body, "status": "draft"}
 
 
