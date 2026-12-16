@@ -55,6 +55,24 @@ def run_script(conn, script, adapter=None, policy=None):
     return pid, results
 
 
+def test_availability_adapter_failure_keeps_transcript_and_hands_off(conn):
+    class AvailabilityOutage(DemoBookingAdapter):
+        def get_availability(self, window_hint):
+            raise BookingError("temporary provider outage")
+
+        def create_booking(self, payload):
+            pytest.fail("No booking should be attempted after an availability outage")
+
+    pid, states = run_script(conn, HAPPY_SCRIPT[:-1], adapter=AvailabilityOutage())
+    assert states[-1]["state"] == HANDOFF
+    assert states[-1]["handoff_reason"] == "booking_failed"
+    assert ba.get_conversation(conn, pid)["turns"][-1]["role"] == "agent"
+    queue_item = ba.handoff_queue(conn)[0]
+    assert queue_item["reason"] == "booking_failed"
+    assert queue_item["transcript"][-1]["role"] == "agent"
+    assert not ba.list_bookings(conn)
+
+
 class RecordingOfferAdapter(DemoBookingAdapter):
     def __init__(self):
         super().__init__()
