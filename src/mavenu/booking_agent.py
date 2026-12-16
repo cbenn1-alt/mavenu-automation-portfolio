@@ -444,11 +444,16 @@ def send_turn(
 
     if result.state == CONFIRM and result.action == "ask":
         # Entering confirm: fetch adapter availability and present ONLY it.
-        slots = adapter.get_availability(filled.get("window", ""))
+        detail = "the booking system returned no availability; a human will follow up"
+        try:
+            slots = adapter.get_availability(filled.get("window", ""))
+        except BookingError:
+            # A known adapter outage also needs a human; don't expose error text.
+            slots = []
+            detail = "the booking system could not check availability; a human will follow up"
         if not slots:
-            # No availability from the adapter -> handoff, never invent times.
+            # No verified availability from the adapter -> never invent times.
             reason = "booking_failed"
-            detail = "the booking system returned no availability; a human will follow up"
             result = manager._handoff(CONFIRM, reason, detail, 0.0)
             _log_agent_turn(conn, conversation["id"], result, now)
             _escalate(conn, conversation, reason, detail, now)
