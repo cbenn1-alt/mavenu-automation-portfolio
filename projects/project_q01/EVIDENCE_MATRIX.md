@@ -67,3 +67,10 @@ The JSON API and ingestion rules are unchanged.
 
 Replayed results use line numbers from the original normalized upload
 (leading whitespace removed), never offsets from the current submission.
+
+## Hosted verification
+
+The portfolio service workflow runs both `tests/test_missed_calls.py` and
+`tests/test_recovery_queue.py` against synthetic inputs. This covers the
+service contracts and the browser/API import, queue, dashboard, and
+operator routes. It does not attest to live telephony or delivery.
