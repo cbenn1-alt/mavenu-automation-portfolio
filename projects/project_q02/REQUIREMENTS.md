@@ -79,8 +79,8 @@ with an outbox queue — it does not send real messages.
 
 ### FR-7 Expiry
 - FR-7.1 `sweep_expired(now, expiry_days=30)` moves open estimates older
-  than the window to `expired` with an audit event; the sweep is
-  idempotent.
+  than the window to `expired` with an audit event in the same transaction.
+  It rechecks current state before expiring each candidate and is idempotent.
 
 ### FR-8 Unsubscribe
 - FR-8.1 `set_unsubscribed` flags the estimate; unsubscribed estimates

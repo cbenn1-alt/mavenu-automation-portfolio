@@ -39,10 +39,10 @@ from typing import Any, Mapping, Optional, Protocol
 from . import templates as template_service
 from .estimates import (
     _age_days, _estimate_write, _insert_estimate_event, _log_estimate_event,
-    _parse_ts, _record_estimate_event, get_estimate_by_id, template_context,
+    _parse_ts, get_estimate_by_id, template_context,
 )
 from .validation import ValidationError
-from .workflow import ESTIMATE_WORKFLOW, InvalidTransition, OPEN_ESTIMATE_STATES
+from .workflow import ESTIMATE_WORKFLOW, OPEN_ESTIMATE_STATES
 
 EXPIRY_DAYS_DEFAULT = 30
 
@@ -299,25 +299,35 @@ def sweep_expired(
     now = _now_or(now)
     now_iso = now.isoformat()
     expired = []
-    for estimate in _open_estimates(conn):
-        if _age_days(estimate["sent_at"], now) < expiry_days:
+    for candidate in _open_estimates(conn):
+        if _age_days(candidate["sent_at"], now) < expiry_days:
             continue
-        try:
+        with _estimate_write(conn):
+            estimate = get_estimate_by_id(conn, candidate["id"])
+            if (
+                estimate is None
+                or estimate["state"] not in OPEN_ESTIMATE_STATES
+                or estimate["unsubscribed"]
+                or not estimate["sent_at"]
+                or _age_days(estimate["sent_at"], now) < expiry_days
+            ):
+                continue
             ESTIMATE_WORKFLOW.check(estimate["state"], "expired")
-        except InvalidTransition:
-            continue
-        conn.execute(
-            "UPDATE estimates SET state = 'expired', expired_at = ?, updated_at = ? WHERE id = ?",
-            (now_iso, now_iso, estimate["id"]),
+            conn.execute(
+                "UPDATE estimates SET state = 'expired', expired_at = ?, updated_at = ? WHERE id = ?",
+                (now_iso, now_iso, estimate["id"]),
+            )
+            detail = {"reason": "expiry_sweep", "expiry_days": expiry_days}
+            event_id = _insert_estimate_event(
+                conn, estimate["id"], "estimate.expired", actor, estimate["state"], "expired",
+                detail, now_iso,
+            )
+            updated = get_estimate_by_id(conn, estimate["id"])
+        _log_estimate_event(
+            event_id, estimate["id"], estimate["public_id"], "estimate.expired", actor,
+            estimate["state"], "expired", detail, now_iso,
         )
-        conn.commit()
-        _record_estimate_event(
-            conn, estimate["id"], estimate["public_id"], "estimate.expired", actor,
-            from_state=estimate["state"], to_state="expired",
-            detail={"reason": "expiry_sweep", "expiry_days": expiry_days},
-            created=now_iso,
-        )
-        expired.append(get_estimate_by_id(conn, estimate["id"]))
+        expired.append(updated)
     return expired
 
 
