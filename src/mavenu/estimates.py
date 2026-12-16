@@ -74,20 +74,11 @@ def _age_days(since_iso: str, now: datetime) -> float:
 # Audit events
 # ---------------------------------------------------------------------------
 
-def _record_estimate_event(
-    conn: sqlite3.Connection,
-    estimate_id: int,
-    public_id: str,
-    event_type: str,
-    actor: str,
-    from_state: Optional[str] = None,
-    to_state: Optional[str] = None,
-    detail: Optional[dict[str, Any]] = None,
-    created: Optional[str] = None,
+def _insert_estimate_event(
+    conn: sqlite3.Connection, estimate_id: int, event_type: str, actor: str,
+    from_state: Optional[str], to_state: Optional[str],
+    detail: Optional[dict[str, Any]], created: str,
 ) -> int:
-    # ``created`` is injectable so frozen-clock tests get exact timestamps;
-    # production callers leave it None (real wall clock).
-    created = created or utcnow_iso()
     detail_json = json.dumps(detail, sort_keys=True) if detail is not None else None
     cur = conn.execute(
         """
@@ -97,8 +88,14 @@ def _record_estimate_event(
         """,
         (estimate_id, event_type, actor, from_state, to_state, detail_json, created),
     )
-    event_id = cur.lastrowid
-    conn.commit()
+    return cur.lastrowid
+
+
+def _log_estimate_event(
+    event_id: int, estimate_id: int, public_id: str, event_type: str, actor: str,
+    from_state: Optional[str], to_state: Optional[str],
+    detail: Optional[dict[str, Any]], created: str,
+) -> None:
     print(
         json.dumps(
             {
@@ -116,6 +113,27 @@ def _record_estimate_event(
         ),
         file=sys.stdout,
         flush=True,
+    )
+
+
+def _record_estimate_event(
+    conn: sqlite3.Connection,
+    estimate_id: int,
+    public_id: str,
+    event_type: str,
+    actor: str,
+    from_state: Optional[str] = None,
+    to_state: Optional[str] = None,
+    detail: Optional[dict[str, Any]] = None,
+    created: Optional[str] = None,
+) -> int:
+    created = created or utcnow_iso()
+    event_id = _insert_estimate_event(
+        conn, estimate_id, event_type, actor, from_state, to_state, detail, created,
+    )
+    conn.commit()
+    _log_estimate_event(
+        event_id, estimate_id, public_id, event_type, actor, from_state, to_state, detail, created,
     )
     return event_id
 
@@ -278,34 +296,46 @@ def transition_estimate(
     ``decline_reason``. Each transition stamps the relevant *_at column and
     writes an actor-stamped audit event.
     """
-    estimate = get_estimate(conn, public_id)
-    if estimate is None:
-        raise KeyError(f"No estimate {public_id!r}.")
-    ESTIMATE_WORKFLOW.check(estimate["state"], to_state)
+    conn.execute("SAVEPOINT estimate_transition")
+    try:
+        estimate = get_estimate(conn, public_id)
+        if estimate is None:
+            raise KeyError(f"No estimate {public_id!r}.")
+        ESTIMATE_WORKFLOW.check(estimate["state"], to_state)
 
-    decline: dict[str, str] = {}
-    if to_state == "declined":
-        decline = validate_decline(decline_reason, decline_note)
+        decline: dict[str, str] = {}
+        if to_state == "declined":
+            decline = validate_decline(decline_reason, decline_note)
 
-    now_iso = _now_or(now).isoformat()
-    updates: dict[str, Any] = {"state": to_state, "updated_at": now_iso}
-    stamp = _STATE_STAMPS.get(to_state)
-    if stamp:
-        updates[stamp] = now_iso
-    updates.update(decline)
-    sets = ", ".join(f"{k} = ?" for k in updates)
-    conn.execute(
-        f"UPDATE estimates SET {sets} WHERE id = ?",
-        (*updates.values(), estimate["id"]),
+        now_iso = _now_or(now).isoformat()
+        updates: dict[str, Any] = {"state": to_state, "updated_at": now_iso}
+        stamp = _STATE_STAMPS.get(to_state)
+        if stamp:
+            updates[stamp] = now_iso
+        updates.update(decline)
+        sets = ", ".join(f"{k} = ?" for k in updates)
+        conn.execute(
+            f"UPDATE estimates SET {sets} WHERE id = ?",
+            (*updates.values(), estimate["id"]),
+        )
+        event_type = f"estimate.{to_state}"
+        detail = {"decline_reason": decline.get("decline_reason")} if decline else None
+        event_id = _insert_estimate_event(
+            conn, estimate["id"], event_type, actor, estimate["state"], to_state, detail, now_iso,
+        )
+        updated = get_estimate(conn, public_id)
+        conn.execute("RELEASE SAVEPOINT estimate_transition")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT estimate_transition")
+            conn.execute("RELEASE SAVEPOINT estimate_transition")
+        raise
+
+    _log_estimate_event(
+        event_id, estimate["id"], public_id, event_type, actor,
+        estimate["state"], to_state, detail, now_iso,
     )
-    conn.commit()
-    _record_estimate_event(
-        conn, estimate["id"], public_id, f"estimate.{to_state}", actor,
-        from_state=estimate["state"], to_state=to_state,
-        detail={"decline_reason": decline.get("decline_reason")} if decline else None,
-        created=now_iso,
-    )
-    return get_estimate(conn, public_id)
+    return updated
 
 
 def set_unsubscribed(
