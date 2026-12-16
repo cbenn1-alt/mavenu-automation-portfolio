@@ -137,14 +137,14 @@ def _raise_duplicate_exception(
 
 def _ingest_items(
     conn: sqlite3.Connection,
-    items: list[dict],
+    items: list[Any],
     source_format: str,
     *,
     actor: str = "system",
     now: Optional[datetime] = None,
 ) -> dict:
-    """Shared ingest core for JSON/CSV/text. ``items`` are 1-based-row dicts
-    with doc_id / doc_type / text. Returns {inserted, skipped_idempotent,
+    """Shared ingest core for JSON/CSV/text. Valid rows are objects with
+    doc_id / doc_type / text. Returns {inserted, skipped_idempotent,
     sanitized, errors, batch}.
 
     Sanitization note: doc_id and doc_type (metadata) go through
@@ -165,6 +165,11 @@ def _ingest_items(
     with _document_write(conn):
         seen_in_batch: dict[str, int] = {}
         for lineno, item in enumerate(items, start=1):
+            if not isinstance(item, dict):
+                result["errors"].append(
+                    {"row": lineno, "document": "Document must be an object."}
+                )
+                continue
             doc_id, s1 = sanitize_cell(item.get("doc_id"))
             doc_type, s2 = sanitize_cell(item.get("doc_type"))
             text = item.get("text")

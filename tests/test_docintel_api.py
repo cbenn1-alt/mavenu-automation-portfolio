@@ -58,6 +58,20 @@ def test_upload_reports_row_errors(app):
     assert len(result["errors"]) == 1
 
 
+def test_upload_reports_non_object_row_without_dropping_valid_row(app):
+    payload = json.dumps([None, {"doc_id": "DOC-OK-001", "doc_type": "invoice",
+                                 "text": "Vendor: X"}])
+    status, _, body = api(app, "POST", "/api/docintel/upload",
+                          {"format": "json", "payload": payload})
+    assert status == 201
+    result = json.loads(body)
+    assert result["inserted"] == 1
+    assert result["errors"] == [{"row": 1, "document": "Document must be an object."}]
+    status, _, body = api(app, "GET", "/api/docintel/documents/DOC-OK-001")
+    assert status == 200
+    assert json.loads(body)["document"]["state"] == "ingested"
+
+
 def test_documents_list_and_filter(app):
     load(app)
     status, _, body = api(app, "GET", "/api/docintel/documents")

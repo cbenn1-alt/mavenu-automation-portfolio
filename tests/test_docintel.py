@@ -267,6 +267,20 @@ def test_fatal_ingest_run_does_not_commit_caller_work(conn, ingest, malformed):
     assert conn.execute("SELECT COUNT(*) FROM caller_work").fetchone()[0] == 0
 
 
+def test_ingest_json_reports_non_object_rows_and_keeps_valid_documents(conn):
+    payload = json.dumps([DOCS[0], None, [], "invoice", 3, False, DOCS[1]])
+    result = ingest_json(conn, payload, now=NOW)
+    assert result["inserted"] == 2
+    assert result["errors"] == [
+        {"row": number, "document": "Document must be an object."}
+        for number in range(2, 7)
+    ]
+    assert get_document(conn, DOCS[0]["doc_id"])["state"] == "ingested"
+    assert get_document(conn, DOCS[1]["doc_id"])["state"] == "ingested"
+    stats = conn.execute("SELECT stats_json FROM docintel_runs").fetchone()[0]
+    assert json.loads(stats) == result
+
+
 def test_ingest_reingest_is_idempotent(conn):
     first = ingest_json(conn, DOCS_JSON, actor="test", now=NOW)
     assert first["inserted"] == 7
