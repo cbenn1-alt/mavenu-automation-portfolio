@@ -951,3 +951,26 @@ def test_nonlist_availability_hands_off_without_booking(conn, invalid_availabili
         "the booking system returned invalid availability; a human will follow up"
     )
     assert ba.list_bookings(conn) == []
+
+
+def test_known_confirmation_failure_keeps_provider_details_out_of_handoff(conn):
+    class LocalConfirmationOutage(DemoBookingAdapter):
+        name = "synthetic-confirmation-provider"
+        attempts = 0
+
+        def create_booking(self, payload):
+            self.attempts += 1
+            raise BookingError("synthetic capacity detail")
+
+    adapter = LocalConfirmationOutage()
+    pid, turns = run_script(conn, HAPPY_SCRIPT, adapter=adapter)
+    handoff = ba.handoff_queue(conn)[0]
+    assert turns[-1]["state"] == HANDOFF
+    assert turns[-1]["handoff_reason"] == "booking_failed"
+    assert adapter.attempts == 1 and ba.list_bookings(conn) == []
+    assert handoff["reason_detail"] == (
+        "the booking system could not confirm the booking; a human will follow up"
+    )
+    for result in (turns[-1], ba.get_conversation(conn, pid), handoff):
+        assert adapter.name not in repr(result)
+        assert "synthetic capacity detail" not in repr(result)
