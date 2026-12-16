@@ -262,3 +262,29 @@ def test_hub_and_nav_link_p03(app):
     assert b"P03" in body
     assert b"/project03/documents" in body
     assert b"Gate C" in body
+
+
+def test_summary_preserves_exact_money_past_sqlite_aggregate_range(app):
+    status, _, body = api(app, "GET", "/api/docintel/summary")
+    assert status == 200, body
+    assert json.loads(body)["accepted_money"] == "0.00"
+
+    docs = [
+        {"doc_id": f"DOC-LARGE-{index:03}", "doc_type": "invoice",
+         "text": f"Vendor: Fixture LLC\nInvoice No: INV-2026-{index:04}\n"
+                 "Invoice Date: 2026-09-01\nDue Date: 2026-10-01\n"
+                 "Total: $999999999999999.99\n"}
+        for index in range(100)
+    ]
+    status, _, body = api(app, "POST", "/api/docintel/upload",
+                          {"format": "json", "payload": json.dumps(docs)})
+    assert status == 201, body
+    assert json.loads(body)["inserted"] == 100
+    status, _, body = api(app, "POST", "/api/docintel/extract", {})
+    assert status == 200, body
+    assert json.loads(body)["accepted"] == 100
+    status, _, body = api(app, "GET", "/api/docintel/summary")
+    assert status == 200, body
+    summary = json.loads(body)
+    assert summary["accepted_money_cents"] == 9_999_999_999_999_999_900
+    assert summary["accepted_money"] == "99999999999999999.00"

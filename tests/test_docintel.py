@@ -1044,3 +1044,51 @@ def test_migration_021_down_step_rolls_back_for_real(conn):
     # Re-apply works cleanly.
     assert run_migrations(conn) == ["021_docintel.sql"]
     assert "021_docintel.sql" in applied_migrations(conn)
+
+
+def test_report_sections_pin_one_snapshot_during_wal_write(conn, settings):
+    assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+    writer = get_connection(settings.db_path)
+
+    class InterleavedRead:
+        wrote = False
+
+        @property
+        def in_transaction(self):
+            return conn.in_transaction
+
+        def execute(self, sql, *args):
+            result = conn.execute(sql, *args)
+            if not self.wrote and "SELECT COUNT(*) AS c FROM docintel_documents" in sql:
+                self.wrote = True
+                ingest_text(writer, "DOC-NEW", "invoice", "Unparseable fixture", now=NOW)
+                extract_all(writer, now=NOW)
+            return result
+
+    try:
+        reader = InterleavedRead()
+        summary, aging, backlog = docintel.report_sections(reader)
+        assert reader.wrote
+        assert summary["document_count"] == 0 and summary["documents_by_state"] == {}
+        assert summary["exceptions_by_state"] == {}
+        assert sum(bucket["exception_count"] for bucket in aging["buckets"].values()) == 0
+        assert backlog == []
+        assert not conn.in_transaction
+        fresh, fresh_aging, fresh_backlog = docintel.report_sections(conn)
+        assert fresh["documents_by_state"] == {"needs_review": 1}
+        assert sum(bucket["exception_count"] for bucket in fresh_aging["buckets"].values()) == 1
+        assert [row["doc_id"] for row in fresh_backlog] == ["DOC-NEW"]
+    finally:
+        writer.close()
+
+
+def test_report_sections_keep_caller_transaction_open(conn):
+    conn.execute("BEGIN")
+    ingest_text(conn, "DOC-NESTED", "invoice", "Unparseable fixture", now=NOW)
+    extract_all(conn, now=NOW)
+    summary, _, backlog = docintel.report_sections(conn)
+    assert summary["document_count"] == 1
+    assert [row["doc_id"] for row in backlog] == ["DOC-NESTED"]
+    assert conn.in_transaction
+    conn.rollback()
+    assert extraction_summary(conn)["document_count"] == 0
