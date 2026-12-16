@@ -41,6 +41,7 @@ import io
 import json
 import re
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Optional
 
@@ -448,6 +449,27 @@ def ingest_csv(
     return stats
 
 
+@contextmanager
+def _queue_write(conn: sqlite3.Connection):
+    """Keep a queue operation and its audit in one SQLite write scope."""
+    nested = conn.in_transaction
+    conn.execute("SAVEPOINT review_queue" if nested else "BEGIN IMMEDIATE")
+    try:
+        yield
+        if nested:
+            conn.execute("RELEASE SAVEPOINT review_queue")
+        else:
+            conn.commit()
+    except BaseException:
+        if conn.in_transaction:
+            if nested:
+                conn.execute("ROLLBACK TO SAVEPOINT review_queue")
+                conn.execute("RELEASE SAVEPOINT review_queue")
+            else:
+                conn.rollback()
+        raise
+
+
 def check_sla(conn: sqlite3.Connection, now: Optional[datetime] = None) -> dict:
     """Mark open queue entries past their SLA as breached and escalate.
 
@@ -457,56 +479,56 @@ def check_sla(conn: sqlite3.Connection, now: Optional[datetime] = None) -> dict:
     """
     now_dt = _now_or(now)
     now_iso = now_dt.isoformat(timespec="seconds")
-    rows = conn.execute(
-        """SELECT id, review_id, queue, severity, sla_due_at FROM review_queues
-           WHERE status = 'open' AND sla_due_at < ?""",
-        (now_iso,),
-    ).fetchall()
-    breached = []
-    for row in rows:
-        conn.execute(
-            "UPDATE review_queues SET status = 'breached' WHERE id = ?",
-            (row["id"],),
-        )
-        reason = (
-            f"SLA breached: {row['severity']} review in '{row['queue']}' "
-            f"unattended past {row['sla_due_at']} UTC"
-        )
-        conn.execute(
-            """INSERT INTO review_escalations (queue_id, triggered_at, reason)
-               VALUES (?, ?, ?)""",
-            (row["id"], now_iso, reason),
-        )
-        _record_event(conn, row["review_id"], "sla_breached", "system",
-                      {"queue_id": row["id"], "queue": row["queue"],
-                       "severity": row["severity"], "reason": reason})
-        breached.append(row["id"])
-    conn.commit()
-    return {"breached": breached}
+    with _queue_write(conn):
+        rows = conn.execute(
+            """SELECT id, review_id, queue, severity, sla_due_at FROM review_queues
+               WHERE status = 'open' AND sla_due_at < ?""",
+            (now_iso,),
+        ).fetchall()
+        breached = []
+        for row in rows:
+            conn.execute(
+                "UPDATE review_queues SET status = 'breached' WHERE id = ?",
+                (row["id"],),
+            )
+            reason = (
+                f"SLA breached: {row['severity']} review in '{row['queue']}' "
+                f"unattended past {row['sla_due_at']} UTC"
+            )
+            conn.execute(
+                """INSERT INTO review_escalations (queue_id, triggered_at, reason)
+                   VALUES (?, ?, ?)""",
+                (row["id"], now_iso, reason),
+            )
+            _record_event(conn, row["review_id"], "sla_breached", "system",
+                          {"queue_id": row["id"], "queue": row["queue"],
+                           "severity": row["severity"], "reason": reason})
+            breached.append(row["id"])
+        return {"breached": breached}
 
 
 def resolve_queue(conn: sqlite3.Connection, queue_id: int, actor: str) -> dict:
     """Human marks a queue entry resolved. Returns the updated row."""
-    row = conn.execute(
-        "SELECT id, review_id, status FROM review_queues WHERE id = ?",
-        (queue_id,),
-    ).fetchone()
-    if not row:
-        raise ReviewError(f"No queue entry {queue_id}.")
-    if row["status"] == "resolved":
-        raise ReviewError(f"Queue entry {queue_id} already resolved.")
-    now_iso = utcnow_iso()
-    conn.execute(
-        """UPDATE review_queues
-           SET status = 'resolved', claimed_by = ?, resolved_at = ?
-           WHERE id = ?""",
-        (actor, now_iso, queue_id),
-    )
-    _record_event(conn, row["review_id"], "queue_resolved", actor,
-                  {"queue_id": queue_id, "previous_status": row["status"]})
-    conn.commit()
-    return dict(conn.execute(
-        "SELECT * FROM review_queues WHERE id = ?", (queue_id,)).fetchone())
+    with _queue_write(conn):
+        row = conn.execute(
+            "SELECT id, review_id, status FROM review_queues WHERE id = ?",
+            (queue_id,),
+        ).fetchone()
+        if not row:
+            raise ReviewError(f"No queue entry {queue_id}.")
+        if row["status"] == "resolved":
+            raise ReviewError(f"Queue entry {queue_id} already resolved.")
+        now_iso = utcnow_iso()
+        conn.execute(
+            """UPDATE review_queues
+               SET status = 'resolved', claimed_by = ?, resolved_at = ?
+               WHERE id = ?""",
+            (actor, now_iso, queue_id),
+        )
+        _record_event(conn, row["review_id"], "queue_resolved", actor,
+                      {"queue_id": queue_id, "previous_status": row["status"]})
+        return dict(conn.execute(
+            "SELECT * FROM review_queues WHERE id = ?", (queue_id,)).fetchone())
 
 
 def generate_draft(
