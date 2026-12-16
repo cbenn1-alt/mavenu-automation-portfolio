@@ -147,3 +147,9 @@ caller's transaction.
 Estimate browser forms, lists, details, and report labels display submitted
 text literally using HTML encoding, including quote delimiters in redisplayed
 form values. Stored values and JSON API responses are unchanged.
+
+### Report consistency
+
+The browser reads aging, win/loss, and follow-up effectiveness from one deferred
+SQLite snapshot. Standalone win/loss summaries and their decline reason counts
+also share a snapshot. Report reads do not commit a caller transaction.

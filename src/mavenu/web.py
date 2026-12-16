@@ -10126,9 +10126,7 @@ writes a send-log row and delivers nothing.</p>
     def q02_reports(self):
         conn = self._conn()
         try:
-            aging = report_service.aging_report(conn)
-            wl = report_service.win_loss_report(conn)
-            eff = report_service.followup_effectiveness(conn)
+            aging, wl, eff = report_service.report_sections(conn)
         finally:
             conn.close()
         age_rows = "".join(

@@ -11,6 +11,7 @@ a presentation concern of the caller, never of this module.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -30,6 +31,33 @@ FOLLOWUP_BUCKETS = [0, 1, 2]  # 3+ folded into "3+"
 
 def _now_or(now: Optional[datetime]) -> datetime:
     return now if now is not None else datetime.now(timezone.utc)
+
+
+@contextmanager
+def _report_snapshot(conn: sqlite3.Connection):
+    """Use one deferred read snapshot without committing any caller work."""
+    conn.execute("SAVEPOINT estimate_report")
+    try:
+        yield
+        conn.execute("RELEASE SAVEPOINT estimate_report")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT estimate_report")
+            conn.execute("RELEASE SAVEPOINT estimate_report")
+        raise
+
+
+def report_sections(
+    conn: sqlite3.Connection, *, now: Optional[datetime] = None,
+) -> tuple[dict, dict, dict]:
+    """Read all browser report sections from a single SQLite snapshot."""
+    moment = _now_or(now)
+    with _report_snapshot(conn):
+        return (
+            aging_report(conn, now=moment),
+            _win_loss_report(conn),
+            followup_effectiveness(conn, now=moment),
+        )
 
 
 def _all_estimates(conn: sqlite3.Connection) -> list[dict]:
@@ -120,6 +148,11 @@ def win_loss_report(conn: sqlite3.Connection) -> dict:
     decided yet. Draft estimates count toward value but not toward
     opportunities sent.
     """
+    with _report_snapshot(conn):
+        return _win_loss_report(conn)
+
+
+def _win_loss_report(conn: sqlite3.Connection) -> dict:
     estimates = _all_estimates(conn)
     return {
         "by_service_type": _win_loss_for(estimates, "service_type"),
