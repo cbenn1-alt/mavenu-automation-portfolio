@@ -14,6 +14,7 @@ Fixture design (see projects/project_q06/TEST_PLAN.md):
 import csv
 import io
 import json
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
@@ -1062,3 +1063,37 @@ def test_manual_decision_rolls_back_if_audit_event_fails(
     if outer_transaction:
         conn.rollback()
         assert list(conn.iterdump()) == before_outer
+
+
+@pytest.mark.parametrize("later_pair", [(0, 2), (0, 1)])
+def test_reverse_merge_rejects_older_dependent_confirmation(conn, later_pair):
+    row = ("Fixture Person", "7015550139", "fixture@example.com", "10 Fixture Ave", "58102")
+    er.ingest_source(conn, label="dependent", source_kind="spreadsheet", csv_text=make_csv([row] * 3))
+    er.run_resolution(conn, actor="test")
+    a, b, c = [item["id"] for item in conn.execute("SELECT id FROM er_contacts ORDER BY id")]
+    first_pair = (b, c) if later_pair == (0, 1) else (a, b)
+    first = _proposal_for_pair(conn, *first_pair)["id"]
+    second = _proposal_for_pair(conn, *((a, b, c)[i] for i in later_pair))["id"]
+    moment = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    original = list(conn.execute("SELECT * FROM er_contacts ORDER BY id"))
+    er.confirm_merge(conn, first, actor="reviewer", now=moment)
+    er.confirm_merge(conn, second, actor="reviewer", now=moment)
+    before = list(conn.iterdump())
+
+    with pytest.raises(er.MergeError, match=rf"reverse later merge {second} before proposal {first}"):
+        er.reverse_merge(conn, first, actor="reviewer")
+    assert list(conn.iterdump()) == before
+    assert not conn.in_transaction
+    er.reverse_merge(conn, second, actor="reviewer")
+    er.reverse_merge(conn, first, actor="reviewer")
+    assert list(conn.execute("SELECT * FROM er_contacts ORDER BY id")) == original
+
+
+def test_reverse_merge_allows_older_unrelated_confirmation(er_conn):
+    conn, ids, _ = er_conn
+    first, second = [_proposal_for_pair(conn, *pair)["id"] for pair in dup_pairs(ids)[:2]]
+    er.confirm_merge(conn, first, actor="reviewer")
+    er.confirm_merge(conn, second, actor="reviewer")
+    er.reverse_merge(conn, first, actor="reviewer")
+    assert er.get_proposal(conn, first)["state"] == "reversed"
+    assert er.get_proposal(conn, second)["state"] == "confirmed"
