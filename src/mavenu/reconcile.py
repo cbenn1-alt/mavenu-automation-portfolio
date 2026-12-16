@@ -644,6 +644,21 @@ def exception_history(conn: sqlite3.Connection, exception_id: int) -> list[dict]
 # Reports: reconciliation summary, aging buckets, exception aging
 # ---------------------------------------------------------------------------
 
+@contextmanager
+def _report_snapshot(conn: sqlite3.Connection):
+    # A deferred savepoint holds the first read's snapshot without reserving
+    # the writer lock; releasing it never commits a caller-owned transaction.
+    conn.execute("SAVEPOINT reconciliation_report")
+    try:
+        yield
+        conn.execute("RELEASE SAVEPOINT reconciliation_report")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT reconciliation_report")
+            conn.execute("RELEASE SAVEPOINT reconciliation_report")
+        raise
+
+
 def _invoice_coverage(conn: sqlite3.Connection) -> dict[int, dict]:
     """Per-invoice {amount_cents, paid_cents, invoice_id, due_date}."""
     coverage: dict[int, dict] = {}
@@ -675,6 +690,11 @@ def reconciliation_summary(conn: sqlite3.Connection) -> dict:
         outstanding_cents - overpaid_cents
             == total_invoiced_cents - matched_payments_cents
     """
+    with _report_snapshot(conn):
+        return _reconciliation_summary(conn)
+
+
+def _reconciliation_summary(conn: sqlite3.Connection) -> dict:
     total_invoiced = conn.execute(
         "SELECT COALESCE(SUM(amount_cents), 0) AS t FROM recon_invoices"
     ).fetchone()["t"]
@@ -752,7 +772,9 @@ def aging_report(conn: sqlite3.Connection, *, now: Optional[datetime] = None) ->
     buckets: dict[str, dict] = {
         b: {"invoice_count": 0, "outstanding_cents": 0} for b in AGING_BUCKETS
     }
-    for cov in _invoice_coverage(conn).values():
+    with _report_snapshot(conn):
+        coverage = _invoice_coverage(conn)
+    for cov in coverage.values():
         outstanding = cov["amount_cents"] - cov["paid_cents"]
         if outstanding <= 0:
             continue

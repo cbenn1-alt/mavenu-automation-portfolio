@@ -917,3 +917,47 @@ def test_reconciliation_csv_preserves_quoted_multiline_notes(conn):
            'P-1,I-1,Fixture,10.00,2026-10-23,"first, line\r\nsecond line"\r\n')
     assert ingest_payments(conn, csv, now=NOW)["inserted"] == 1
     assert conn.execute("SELECT note FROM recon_payments").fetchone()[0] == "first, line\r\nsecond line"
+
+
+def test_reconciliation_summary_uses_one_snapshot(conn, settings):
+    from mavenu.db import get_connection
+
+    first = "invoice_id,customer,amount,issued_date,due_date\nI-1,Fixture,10.00,2026-10-01,2026-10-23\n"
+    second = first.replace("I-1", "I-2")
+    ingest_invoices(conn, first, now=NOW)
+    writer = get_connection(settings.db_path)
+
+    class InterleavedRead:
+        inserted = False
+
+        def __getattr__(self, name):
+            return getattr(conn, name)
+
+        def execute(self, sql, *args):
+            if not self.inserted and "COUNT(*) AS c FROM recon_invoices" in sql:
+                self.inserted = True
+                assert ingest_invoices(writer, second, now=NOW)["inserted"] == 1
+            return conn.execute(sql, *args)
+
+    try:
+        wrapped = InterleavedRead()
+        snapshot = reconciliation_summary(wrapped)
+        assert wrapped.inserted
+        assert snapshot["invoice_count"] == 1
+        assert snapshot["total_invoiced_cents"] == snapshot["outstanding_cents"] == 1000
+        assert not conn.in_transaction
+        assert reconciliation_summary(conn)["invoice_count"] == 2
+    finally:
+        writer.close()
+
+
+def test_reconciliation_reports_preserve_caller_transaction(conn):
+    original = list(conn.iterdump())
+    conn.execute("BEGIN")
+    csv = "invoice_id,customer,amount,issued_date,due_date\nI-1,Fixture,10.00,2026-10-01,2026-10-23\n"
+    assert ingest_invoices(conn, csv, now=NOW)["inserted"] == 1
+    assert reconciliation_summary(conn)["outstanding_cents"] == 1000
+    assert sum(b["outstanding_cents"] for b in aging_report(conn, now=NOW)["buckets"].values()) == 1000
+    assert conn.in_transaction
+    conn.rollback()
+    assert list(conn.iterdump()) == original
