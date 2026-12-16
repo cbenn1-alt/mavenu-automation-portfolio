@@ -86,3 +86,6 @@ The holdout numerator includes a control customer only when an in-window
 booking is explicitly labeled organic. Reactivation-labeled and out-of-window
 bookings do not add to that numerator; several organic bookings still count
 as one returning customer. The results remain synthetic.
+
+The attribution report reads group membership, qualifying bookings and prior
+touches from one SQLite snapshot. The read does not commit caller-owned work.

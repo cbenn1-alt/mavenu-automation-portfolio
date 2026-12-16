@@ -157,6 +157,21 @@ def attribution_report(
     Every count is a direct SQL aggregation so the report reconciles to
     source rows by construction (tested against hand-computed fixtures).
     """
+    conn.execute("SAVEPOINT reactivation_attribution_read")
+    try:
+        report = _attribution_report(conn, run_name, window_start, window_end)
+        conn.execute("RELEASE SAVEPOINT reactivation_attribution_read")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT reactivation_attribution_read")
+            conn.execute("RELEASE SAVEPOINT reactivation_attribution_read")
+        raise
+    return report
+
+
+def _attribution_report(
+    conn: sqlite3.Connection, run_name: str, window_start: str, window_end: str,
+) -> dict:
     groups = holdout_groups(conn, run_name)
     treated_ids = groups["treated"]
     control_ids = groups["control"]
