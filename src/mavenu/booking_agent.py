@@ -565,8 +565,13 @@ def _complete_booking(
         payload.update(slot_id=slot_id, slot_when=slot_when)
         ref = adapter.create_booking(payload)
     except BookingError as exc:
-        reason = "booking_failed"
         detail = (str(exc) if offer is None else f"booking adapter '{adapter.name}' failed: {exc}")
+    else:
+        detail = None if isinstance(ref, str) and ref.strip() else (
+            "the booking system did not return a valid confirmation reference"
+        )
+    if detail is not None:
+        reason = "booking_failed"
         handoff_result = DialogueManager()._handoff(CONFIRM, reason, detail, 0.0)
         _log_agent_turn(conn, conversation["id"], handoff_result, now)
         _escalate(conn, conversation, reason, detail, now)

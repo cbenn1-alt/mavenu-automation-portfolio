@@ -847,3 +847,35 @@ def test_handoff_status_preserves_caller_work_on_success_and_missing_id(conn):
     conn.rollback()
     assert list(conn.iterdump()) == original
     assert ba.handoff_queue(conn)[0]["id"] == handoff_id
+
+
+@pytest.mark.parametrize("reference", ["", " \t ", None, 123])
+def test_invalid_booking_reference_hands_off_without_local_booking(conn, reference):
+    class InvalidReferenceAdapter(DemoBookingAdapter):
+        calls = 0
+
+        def create_booking(self, payload):
+            self.calls += 1
+            return reference
+
+    adapter = InvalidReferenceAdapter()
+    pid, turns = run_script(conn, HAPPY_SCRIPT, adapter=adapter)
+    assert adapter.calls == 1
+    assert turns[-1]["state"] == HANDOFF
+    assert turns[-1]["handoff_reason"] == "booking_failed"
+    assert ba.get_conversation(conn, pid)["booking_ref"] is None
+    assert ba.handoff_queue(conn)[0]["reason_detail"] == (
+        "the booking system did not return a valid confirmation reference"
+    )
+    assert ba.list_bookings(conn) == []
+
+
+def test_valid_booking_reference_is_preserved_exactly(conn):
+    class ValidReferenceAdapter(DemoBookingAdapter):
+        def create_booking(self, payload):
+            return " QB-EXACT "
+
+    pid, turns = run_script(conn, HAPPY_SCRIPT, adapter=ValidReferenceAdapter())
+    assert turns[-1]["state"] == BOOKED
+    assert ba.get_conversation(conn, pid)["booking_ref"] == " QB-EXACT "
+    assert ba.list_bookings(conn)[0]["booking_ref"] == " QB-EXACT "
