@@ -335,7 +335,8 @@ def _run_match(conn, config, actor, now, events):
                 "reason": "no candidate with a positive score",
             })
             continue
-        if decide(best["score"], config) == "auto":
+        tied = sum(c["score"] == best["score"] for c in candidates)
+        if decide(best["score"], config) == "auto" and tied == 1:
             _insert_match(
                 conn,
                 best["invoice_row_id"],
@@ -362,8 +363,14 @@ def _run_match(conn, config, actor, now, events):
                 "breakdown": best["breakdown"],
             })
         else:
-            # Below threshold: NEVER auto-match. Route to human review.
-            top = candidates[: config.review_candidates]
+            # A threshold pass is not enough when the best score is shared.
+            tie = tied > 1
+            top = candidates[: max(2, config.review_candidates) if tie else config.review_candidates]
+            explanation = (
+                f"{tied} candidates share best score {best['score']}"
+                if tie else
+                f"best candidate {best['invoice_id']} scored {best['score']} < threshold {config.fuzzy_threshold}"
+            )
             exc_id = _upsert_open_exception(
                 conn,
                 kind="review_candidate",
@@ -376,6 +383,7 @@ def _run_match(conn, config, actor, now, events):
                     "paid_date": pay["paid_date"],
                     "best_score": str(best["score"]),
                     "threshold": str(config.fuzzy_threshold),
+                    **({"reason": "tied_best_score", "tied_best_candidates": tied} if tie else {}),
                     "candidates": [
                         {
                             "invoice_id": c["invoice_id"],
@@ -388,8 +396,7 @@ def _run_match(conn, config, actor, now, events):
                 },
                 suggested_action=(
                     f"Review {pay['payment_id']} ({cents_to_decimal(pay['amount_cents'])} "
-                    f"on {pay['paid_date']}). Best candidate {best['invoice_id']} "
-                    f"scored {best['score']} < threshold {config.fuzzy_threshold} — "
+                    f"on {pay['paid_date']}): {explanation} — "
                     "the matcher refused to auto-match. Confirm the right invoice "
                     "or mark the payment for refund/re-application."
                 ),
