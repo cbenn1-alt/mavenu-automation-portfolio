@@ -9896,7 +9896,7 @@ High-urgency pending: <strong>{s['high_urgency_pending']}</strong></p></div>
         values = values or {}
         err_html = ""
         if errors:
-            items = "".join(f"<li><strong>{k}</strong>: {v}</li>" for k, v in errors.items())
+            items = "".join(f"<li><strong>{html.escape(str(k))}</strong>: {html.escape(str(v))}</li>" for k, v in errors.items())
             err_html = f'<div class="error-list"><ul>{items}</ul></div>'
         options = "".join(
             f'<option value="{s}" {"selected" if values.get("service_type") == s else ""}>{s}</option>'
@@ -9910,8 +9910,8 @@ High-urgency pending: <strong>{s['high_urgency_pending']}</strong></p></div>
             conn.close()
         rows = "".join(
             f"<tr><td><a href=\"/project_q02/estimates/{e['public_id']}\">{e['public_id']}</a></td>"
-            f"<td>{e['customer_name']}</td><td>{e['service_type']}</td>"
-            f"<td>{e['estimator']}</td><td>{estimate_service.format_amount(e['amount_cents'])}</td>"
+            f"<td>{html.escape(e['customer_name'])}</td><td>{e['service_type']}</td>"
+            f"<td>{html.escape(e['estimator'])}</td><td>{estimate_service.format_amount(e['amount_cents'])}</td>"
             f"<td><span class='state'>{e['state']}</span></td></tr>"
             for e in recent
         ) or '<tr><td colspan="6"><em>No estimates yet.</em></td></tr>'
@@ -9926,13 +9926,13 @@ sent</strong> (the adapter is a stub).</p>
 <form method="post" action="/project_q02/estimates">
 <input type="hidden" name="idempotency_key" value="{key}">
 <label>Customer (synthetic) <input name="customer_name"
-value="{values.get("customer_name","")}" placeholder="Acme Test Co" required></label>
+value="{html.escape(values.get("customer_name",""))}" placeholder="Acme Test Co" required></label>
 <label>Service <select name="service">{options}</select></label>
-<label>Estimator <input name="estimator" value="{values.get("estimator","")}"
+<label>Estimator <input name="estimator" value="{html.escape(values.get("estimator",""))}"
 placeholder="Rosa" required></label>
-<label>Amount (dollars) <input name="amount" value="{values.get("amount","")}"
+<label>Amount (dollars) <input name="amount" value="{html.escape(values.get("amount",""))}"
 placeholder="1250.00" required></label>
-<label>Notes <textarea name="notes" rows="2">{values.get("notes","")}</textarea></label>
+<label>Notes <textarea name="notes" rows="2">{html.escape(values.get("notes",""))}</textarea></label>
 <p><button type="submit">Create estimate</button></p>
 </form>
 <div class="card"><h2>Recent estimates</h2>
@@ -10008,21 +10008,21 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
             else "<p><em>Unsubscribed — the cadence skips this estimate.</em></p>"
         )
         rows = "".join(
-            f"<tr><td>{k}</td><td>{'' if v is None else v}</td></tr>"
+            f"<tr><td>{html.escape(str(k))}</td><td>{'' if v is None else html.escape(str(v))}</td></tr>"
             for k, v in estimate.items() if k != "id"
         )
         ob_rows = "".join(
             f"<tr><td>{r['id']}</td><td>step {r['step_index']}</td>"
-            f"<td>{r['template_name']} v{r['template_version']}</td>"
+            f"<td>{html.escape(r['template_name'])} v{r['template_version']}</td>"
             f"<td><span class='state'>{r['status']}</span></td>"
-            f"<td><code>{r['idempotency_key']}</code></td></tr>"
+            f"<td><code>{html.escape(r['idempotency_key'])}</code></td></tr>"
             for r in queued
         ) or '<tr><td colspan="5"><em>No outbox rows for this estimate.</em></td></tr>'
         timeline = "".join(
             f"<li><code>{e['created_at']}</code> <strong>{e['event_type']}</strong> "
-            f"by {e['actor']}"
+            f"by {html.escape(e['actor'])}"
             + (f" ({e['from_state']} → {e['to_state']})" if e["from_state"] or e["to_state"] else "")
-            + (f" — <code>{e['detail']}</code>" if e["detail"] else "")
+            + (f" — <code>{html.escape(e['detail'])}</code>" if e["detail"] else "")
             + "</li>"
             for e in events
         )
@@ -10137,14 +10137,14 @@ writes a send-log row and delivers nothing.</p>
             for b in aging["buckets"]
         )
         svc_rows = "".join(
-            f"<tr><td>{s['segment']}</td><td>{s['sent']}</td><td>{s['accepted']}</td>"
+            f"<tr><td>{html.escape(s['segment'])}</td><td>{s['sent']}</td><td>{s['accepted']}</td>"
             f"<td>{s['declined']}</td><td>{s['expired']}</td>"
             f"<td>{'—' if s['win_rate'] is None else f'{s['win_rate']:.1%}'}</td>"
             f"<td>{estimate_service.format_amount(s['amount_won_cents'])}</td></tr>"
             for s in wl["by_service_type"]
         ) or '<tr><td colspan="7"><em>No data yet.</em></td></tr>'
         est_rows = "".join(
-            f"<tr><td>{s['segment']}</td><td>{s['sent']}</td><td>{s['accepted']}</td>"
+            f"<tr><td>{html.escape(s['segment'])}</td><td>{s['sent']}</td><td>{s['accepted']}</td>"
             f"<td>{s['declined']}</td><td>{s['expired']}</td>"
             f"<td>{'—' if s['win_rate'] is None else f'{s['win_rate']:.1%}'}</td>"
             f"<td>{estimate_service.format_amount(s['amount_won_cents'])}</td></tr>"
