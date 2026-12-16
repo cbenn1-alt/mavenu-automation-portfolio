@@ -77,3 +77,11 @@ assignments whose duration differs from the input, or infeasible jobs with
 missing or unknown diagnostic codes. These checks complement
 the existing constraint verifier. Synthetic alternative-policy tests verify
 that rejected results do not replace the prior run or create audit events.
+
+### Policy score verification
+
+The service recomputes travel, priority-weighted lateness, and the documented
+cost from the verified schedule before recording the baseline gap. Non-finite
+or inconsistent values fail before a run or audit is written. The policy and
+baseline use the same finite non-negative lateness weight. Synthetic alternative
+policy tests cover invalid cost, travel, and lateness totals.

@@ -56,6 +56,7 @@ ALL DATA THIS MODULE PROCESSES IS SYNTHETIC DEMONSTRATION DATA.
 from __future__ import annotations
 
 import json
+import math
 import sqlite3
 import time
 from collections import Counter
@@ -845,6 +846,15 @@ def _verify_result_coverage(jobs: list[Job], solution: Solution) -> None:
         raise DispatchError("Solver produced invalid result: " + "; ".join(messages))
 
 
+def _finite_score_number(value: Any) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def run_solver(conn: sqlite3.Connection,
                policy: Optional[DispatchPolicy] = None,
                actor: str = "system",
@@ -861,25 +871,34 @@ def run_solver(conn: sqlite3.Connection,
         techs, jobs = _load_domain(conn)
         pins = current_pins(conn)
         t0 = time.perf_counter()
+        weight = getattr(policy, "lateness_weight", DEFAULT_LATENESS_WEIGHT)
+        if not _finite_score_number(weight) or weight < 0:
+            raise DispatchError("Lateness weight must be finite and non-negative.")
 
         solution = policy.solve(list(jobs), list(techs), dict(pins))
         _verify_result_coverage(jobs, solution)
-        violations = verify_solution(techs, jobs,
-                                     {a.job_id: a for a in solution.assignments},
-                                     pins)
+        assignments = {a.job_id: a for a in solution.assignments}
+        violations = verify_solution(techs, jobs, assignments, pins)
         if violations:
             # Structural invariant broken — never persist a bad plan.
             raise DispatchError(
                 "Solver produced constraint violations: " + "; ".join(violations))
 
-        baseline = NearestAvailableBaseline(
-            lateness_weight=getattr(policy, "lateness_weight",
-                                    DEFAULT_LATENESS_WEIGHT))
+        cost, travel, lateness = _solution_cost(techs, jobs, assignments, weight)
+        reported = (solution.total_cost, solution.total_travel, solution.total_lateness)
+        if (not all(_finite_score_number(value) for value in reported)
+                or not math.isfinite(cost)
+                or not math.isclose(solution.total_cost, cost, rel_tol=1e-12, abs_tol=1e-12)
+                or solution.total_travel != travel
+                or solution.total_lateness != lateness):
+            raise DispatchError("Solver score does not match the verified schedule.")
+
+        baseline = NearestAvailableBaseline(lateness_weight=weight)
         baseline_solution = baseline.solve(jobs, techs, pins)
         duration_ms = int((time.perf_counter() - t0) * 1000)
 
         if baseline_solution.total_cost > 0:
-            gap_pct = ((baseline_solution.total_cost - solution.total_cost)
+            gap_pct = ((baseline_solution.total_cost - cost)
                        / baseline_solution.total_cost * 100.0)
         else:
             gap_pct = 0.0
@@ -892,7 +911,7 @@ def run_solver(conn: sqlite3.Connection,
                 infeasible_count, duration_ms, actor, created_at)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (policy.name, json.dumps(policy.params, sort_keys=True),
-             solution.total_cost, solution.total_travel, solution.total_lateness,
+             cost, travel, lateness,
              baseline_solution.total_cost, baseline_solution.total_travel,
              gap_pct, len(solution.assignments), len(solution.infeasible),
              duration_ms, actor, created))
@@ -922,7 +941,7 @@ def run_solver(conn: sqlite3.Connection,
                {"run_id": run_id, "solver": policy.name,
                 "assigned": len(solution.assignments),
                 "infeasible": len(solution.infeasible),
-                "cost": round(solution.total_cost, 2),
+                "cost": round(cost, 2),
                 "baseline_cost": round(baseline_solution.total_cost, 2),
                 "gap_pct": round(gap_pct, 2)},
                run_id=run_id, now=now)
@@ -937,9 +956,9 @@ def run_solver(conn: sqlite3.Connection,
         "solver": policy.name,
         "assigned": len(solution.assignments),
         "infeasible": len(solution.infeasible),
-        "total_cost": solution.total_cost,
-        "total_travel": solution.total_travel,
-        "total_lateness": solution.total_lateness,
+        "total_cost": cost,
+        "total_travel": travel,
+        "total_lateness": lateness,
         "baseline_cost": baseline_solution.total_cost,
         "baseline_travel": baseline_solution.total_travel,
         "cost_gap_pct": gap_pct,
