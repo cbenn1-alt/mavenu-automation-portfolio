@@ -76,3 +76,8 @@ Do-not-contact changes, active-job changes and new complaints commit with
 their own durable audit row. If that audit cannot be written, the customer
 record is unchanged. The response reflects the same database snapshot, and
 a caller-owned transaction still owns the final commit or rollback.
+
+The scheduler reads each customer's current controls and plan under its
+writer scope. Each newly queued step consumes one slot of the same 90-day
+cap. A customer's queue additions and their audit rows roll back together
+on failure; this is not whole-run atomicity or a claim of real delivery.

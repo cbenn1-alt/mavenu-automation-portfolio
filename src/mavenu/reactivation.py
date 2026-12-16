@@ -680,91 +680,106 @@ def run_winback(
     queued: list[dict] = []
     skipped: list[dict] = []
 
-    for customer in list_customers(conn, limit=10_000):
-        segment = customer.get("segment")
-        public_id = customer["public_id"]
-        if not segment or segment not in wanted:
-            skipped.append({"public_id": public_id, "reason": "no_plan"})
-            continue
-        plan = SEQUENCE_PLANS.get(segment) or []
-        if not plan:
-            skipped.append({"public_id": public_id, "reason": "no_plan"})
-            continue
-        reason = suppression_reason(customer, now_dt)
-        if reason is not None:
-            skipped.append({"public_id": public_id, "reason": f"suppressed:{reason}"})
-            _record_event(
-                conn, customer["id"], "customer.suppressed", actor,
-                {"reason": reason, "segment": segment}, created=now_iso,
-            )
-            continue
-        if _recent_touch_count(conn, customer["id"], now_dt) >= GLOBAL_TOUCH_CAP_PER_90_DAYS:
-            skipped.append({"public_id": public_id, "reason": "frequency_cap"})
-            continue
-        scored_at = _parse_ts(customer["scored_at"]) if customer.get("scored_at") else now_dt
-        jobs = customer_jobs(conn, customer["id"])
-        last_service = jobs[-1]["service_type"] if jobs else "home service"
-        context = _touch_context(
-            {**customer, "last_service": last_service,
-             "recency_days": _recency_days(customer, jobs, now_dt)},
-            now_dt,
-        )
-        for step in plan:
-            due_at = scored_at.timestamp() + step["days_after_scored"] * 86400.0
-            if now_dt.timestamp() < due_at:
-                continue  # not due yet
-            key = _outbox_key(customer["id"], segment, step["step_index"])
-            exists = conn.execute(
-                "SELECT 1 FROM reactivation_outbox WHERE idempotency_key = ?",
-                (key,),
-            ).fetchone()
-            if exists:
-                continue  # replay-safe: already queued for this step
-            try:
-                subject = render_touch(step["subject"], context)
-                body = render_touch(step["body"], context)
-            except TouchRenderError as exc:
-                skipped.append(
-                    {"public_id": public_id,
-                     "reason": f"render_error:{exc}"}
-                )
-                _record_event(
-                    conn, customer["id"], "touch.skipped", actor,
-                    {"step_index": step["step_index"], "reason": str(exc)},
-                    created=now_iso,
-                )
+    for candidate in list_customers(conn, limit=10_000):
+        caller_transaction = conn.in_transaction
+        events = []
+        with _reactivation_write(conn):
+            customer = get_customer(conn, candidate["id"])
+            if customer is None:
                 continue
-            cur = conn.execute(
-                """
-                INSERT INTO reactivation_outbox
-                    (idempotency_key, customer_id, segment, step_index,
-                     channel, scheduled_for, status, recipient_label,
-                     subject, body, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)
-                ON CONFLICT(idempotency_key) DO NOTHING
-                """,
-                (
-                    key, customer["id"], segment, step["step_index"],
-                    step["channel"], now_iso,
-                    f"synthetic-customer:{public_id}",
-                    subject, body, now_iso,
-                ),
+            _queue_customer_touches(
+                conn, customer, now_dt, now_iso, wanted, actor, queued, skipped, events,
             )
-            if cur.rowcount == 0:
-                continue  # lost a race; the guard is real even if unreachable here
-            conn.commit()
-            _record_event(
-                conn, customer["id"], "touch.queued", actor,
-                {"step_index": step["step_index"], "segment": segment,
-                 "channel": step["channel"], "outbox_id": cur.lastrowid,
-                 "idempotency_key": key},
-                created=now_iso,
-            )
-            queued.append(
-                {"public_id": public_id, "segment": segment,
-                 "step_index": step["step_index"], "outbox_id": cur.lastrowid}
-            )
+        if not caller_transaction:
+            for event_id, event_type, detail in events:
+                _print_event(event_id, customer["id"], event_type, actor, detail, now_iso)
     return {"queued": queued, "skipped": skipped}
+
+
+def _queue_customer_touches(
+    conn, customer, now_dt, now_iso, wanted, actor, queued, skipped, events,
+):
+    def audit(event_type, detail):
+        event_id = _insert_event(conn, customer["id"], event_type, actor, detail, now_iso)
+        events.append((event_id, event_type, detail))
+
+    segment = customer.get("segment")
+    public_id = customer["public_id"]
+    if not segment or segment not in wanted:
+        skipped.append({"public_id": public_id, "reason": "no_plan"})
+        return
+    plan = SEQUENCE_PLANS.get(segment) or []
+    if not plan:
+        skipped.append({"public_id": public_id, "reason": "no_plan"})
+        return
+    reason = suppression_reason(customer, now_dt)
+    if reason is not None:
+        skipped.append({"public_id": public_id, "reason": f"suppressed:{reason}"})
+        audit("customer.suppressed", {"reason": reason, "segment": segment})
+        return
+    recent = _recent_touch_count(conn, customer["id"], now_dt)
+    if recent >= GLOBAL_TOUCH_CAP_PER_90_DAYS:
+        skipped.append({"public_id": public_id, "reason": "frequency_cap"})
+        return
+    scored_at = _parse_ts(customer["scored_at"]) if customer.get("scored_at") else now_dt
+    jobs = customer_jobs(conn, customer["id"])
+    last_service = jobs[-1]["service_type"] if jobs else "home service"
+    context = _touch_context(
+        {**customer, "last_service": last_service,
+         "recency_days": _recency_days(customer, jobs, now_dt)},
+        now_dt,
+    )
+    for step in plan:
+        due_at = scored_at.timestamp() + step["days_after_scored"] * 86400.0
+        if now_dt.timestamp() < due_at:
+            continue  # not due yet
+        key = _outbox_key(customer["id"], segment, step["step_index"])
+        exists = conn.execute(
+            "SELECT 1 FROM reactivation_outbox WHERE idempotency_key = ?",
+            (key,),
+        ).fetchone()
+        if exists:
+            continue  # replay-safe: already queued for this step
+        if recent >= GLOBAL_TOUCH_CAP_PER_90_DAYS:
+            skipped.append({"public_id": public_id, "reason": "frequency_cap"})
+            break
+        try:
+            subject = render_touch(step["subject"], context)
+            body = render_touch(step["body"], context)
+        except TouchRenderError as exc:
+            skipped.append(
+                {"public_id": public_id,
+                 "reason": f"render_error:{exc}"}
+            )
+            audit("touch.skipped", {"step_index": step["step_index"], "reason": str(exc)})
+            continue
+        cur = conn.execute(
+            """
+            INSERT INTO reactivation_outbox
+                (idempotency_key, customer_id, segment, step_index,
+                 channel, scheduled_for, status, recipient_label,
+                 subject, body, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)
+            ON CONFLICT(idempotency_key) DO NOTHING
+            """,
+            (
+                key, customer["id"], segment, step["step_index"],
+                step["channel"], now_iso,
+                f"synthetic-customer:{public_id}",
+                subject, body, now_iso,
+            ),
+        )
+        if cur.rowcount == 0:
+            continue  # lost a race; the guard is real even if unreachable here
+        audit("touch.queued", {
+            "step_index": step["step_index"], "segment": segment,
+            "channel": step["channel"], "outbox_id": cur.lastrowid, "idempotency_key": key,
+        })
+        recent += 1
+        queued.append(
+            {"public_id": public_id, "segment": segment,
+             "step_index": step["step_index"], "outbox_id": cur.lastrowid}
+        )
 
 
 def _recency_days(
