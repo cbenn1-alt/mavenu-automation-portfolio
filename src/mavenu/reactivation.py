@@ -27,6 +27,7 @@ import json
 import re
 import sqlite3
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Sequence
 
@@ -211,7 +212,7 @@ def render_touch(template: str, context: Mapping[str, Any]) -> str:
 # Audit events
 # ---------------------------------------------------------------------------
 
-def _record_event(
+def _insert_event(
     conn: sqlite3.Connection,
     customer_id: Optional[int],
     event_type: str,
@@ -234,8 +235,10 @@ def _record_event(
             created,
         ),
     )
-    conn.commit()
-    event_id = cur.lastrowid
+    return cur.lastrowid
+
+
+def _print_event(event_id, customer_id, event_type, actor, detail, created):
     print(
         json.dumps(
             {
@@ -251,6 +254,20 @@ def _record_event(
         file=sys.stdout,
         flush=True,
     )
+
+
+def _record_event(
+    conn: sqlite3.Connection,
+    customer_id: Optional[int],
+    event_type: str,
+    actor: str,
+    detail: Optional[dict[str, Any]] = None,
+    created: Optional[str] = None,
+) -> int:
+    created = created or utcnow_iso()
+    event_id = _insert_event(conn, customer_id, event_type, actor, detail, created)
+    conn.commit()
+    _print_event(event_id, customer_id, event_type, actor, detail, created)
     return event_id
 
 
@@ -771,6 +788,26 @@ def send_log(conn: sqlite3.Connection, limit: int = 200) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+@contextmanager
+def _flush_write(conn: sqlite3.Connection):
+    nested = conn.in_transaction
+    conn.execute("SAVEPOINT reactivation_flush" if nested else "BEGIN IMMEDIATE")
+    try:
+        yield
+        if nested:
+            conn.execute("RELEASE SAVEPOINT reactivation_flush")
+        else:
+            conn.commit()
+    except BaseException:
+        if conn.in_transaction:
+            if nested:
+                conn.execute("ROLLBACK TO SAVEPOINT reactivation_flush")
+                conn.execute("RELEASE SAVEPOINT reactivation_flush")
+            else:
+                conn.rollback()
+        raise
+
+
 def flush_outbox(
     conn: sqlite3.Connection,
     adapter: Optional[MessageAdapter] = None,
@@ -778,67 +815,60 @@ def flush_outbox(
     now: Optional[datetime] = None,
     actor: str = "system",
 ) -> list[dict]:
-    """Hand every queued outbox row to the adapter and log the outcome.
+    """Recheck queued state and suppression under the writer, per outbox row.
 
-    Suppression is RE-CHECKED here, at send time: a customer whose
-    do-not-contact / complaint / active-job flag was set after the touch
-    was queued has the row marked ``suppressed`` — the adapter is never
-    called for it and no send-log row is written. This is the second half
-    of the absolute-suppression guarantee (the first half is the check at
-    queue-build time in ``run_winback``).
-
-    With the stub adapter this is pure bookkeeping: it proves the
-    outbox -> adapter -> send-log pipeline shape without sending.
+    Local state, audit and stub log share a transaction. A SQL rollback cannot
+    reverse an external adapter action; the shipped stub sends nothing.
     """
     adapter = adapter or StubMessageAdapter()
     now_dt = _now_or(now)
     now_iso = now_dt.isoformat()
     flushed: list[dict] = []
-    for row in outbox(conn, status="queued"):
-        customer = get_customer(conn, row["customer_id"])
-        reason = suppression_reason(customer, now_dt) if customer else "unknown_customer"
-        if reason is not None:
-            conn.execute(
-                "UPDATE reactivation_outbox SET status = 'suppressed' WHERE id = ?",
-                (row["id"],),
-            )
-            conn.commit()
-            _record_event(
-                conn, row["customer_id"], "touch.suppressed_at_flush", actor,
-                {"outbox_id": row["id"], "reason": reason,
-                 "note": "suppression flag set after queueing; adapter not called"},
-                created=now_iso,
-            )
-            flushed.append(
-                {"outbox_id": row["id"], "adapter": adapter.name,
-                 "status": "suppressed", "reason": reason}
-            )
-            continue
-        result = adapter.send(row["recipient_label"], row["subject"], row["body"])
-        status = str(result.get("status", "unknown"))
-        conn.execute(
-            "UPDATE reactivation_outbox SET status = 'sent', sent_at = ? WHERE id = ?",
-            (now_iso, row["id"]),
-        )
-        conn.execute(
-            """
-            INSERT INTO reactivation_send_log
-                (outbox_id, adapter, status, detail, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(outbox_id) DO NOTHING
-            """,
-            (row["id"], adapter.name, status,
-             json.dumps(result, sort_keys=True, default=str), now_iso),
-        )
-        conn.commit()
-        _record_event(
-            conn, row["customer_id"], "touch.flushed", actor,
-            {"outbox_id": row["id"], "adapter": adapter.name, "status": status},
-            created=now_iso,
-        )
-        flushed.append(
-            {"outbox_id": row["id"], "adapter": adapter.name, "status": status}
-        )
+    for candidate in outbox(conn, status="queued"):
+        caller_transaction = conn.in_transaction
+        with _flush_write(conn):
+            row = conn.execute(
+                "SELECT * FROM reactivation_outbox WHERE id = ? AND status = 'queued'",
+                (candidate["id"],),
+            ).fetchone()
+            if row is None:
+                continue
+            customer = get_customer(conn, row["customer_id"])
+            reason = suppression_reason(customer, now_dt) if customer else "unknown_customer"
+            response = {"outbox_id": row["id"], "adapter": adapter.name}
+            if reason is not None:
+                conn.execute(
+                    "UPDATE reactivation_outbox SET status = 'suppressed' WHERE id = ?",
+                    (row["id"],),
+                )
+                event_type = "touch.suppressed_at_flush"
+                detail = {"outbox_id": row["id"], "reason": reason,
+                          "note": "adapter not called"}
+                response.update(status="suppressed", reason=reason)
+            else:
+                result = adapter.send(row["recipient_label"], row["subject"], row["body"])
+                status = str(result.get("status", "unknown"))
+                conn.execute(
+                    "UPDATE reactivation_outbox SET status = 'sent', sent_at = ? WHERE id = ?",
+                    (now_iso, row["id"]),
+                )
+                conn.execute(
+                    """
+                    INSERT INTO reactivation_send_log
+                        (outbox_id, adapter, status, detail, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(outbox_id) DO NOTHING
+                    """,
+                    (row["id"], adapter.name, status,
+                     json.dumps(result, sort_keys=True, default=str), now_iso),
+                )
+                event_type = "touch.flushed"
+                response.update(status=status)
+                detail = response.copy()
+            event_id = _insert_event(conn, row["customer_id"], event_type, actor, detail, now_iso)
+        if not caller_transaction:
+            _print_event(event_id, row["customer_id"], event_type, actor, detail, now_iso)
+        flushed.append(response)
     return flushed
 
 

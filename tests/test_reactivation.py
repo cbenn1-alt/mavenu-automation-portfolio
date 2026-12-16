@@ -508,3 +508,86 @@ def test_migration_005_down_step_rolls_back_for_real(conn):
         "SELECT name FROM sqlite_master WHERE type='table' "
         "AND name='reactivation_customers'"
     ).fetchone() is not None
+
+
+def _queued_flush_fixture(conn):
+    customer = make_customer(conn)
+    add_job(conn, customer["id"], "2025-06-01T12:00:00+00:00", 45000)
+    rx.score_customers(conn, now=NOW)
+    queued = rx.run_winback(conn, now=NOW)["queued"]
+    assert len(queued) == 1
+    return customer["id"], queued[0]["outbox_id"]
+
+
+@pytest.mark.parametrize("suppressed", [False, True])
+def test_flush_audit_failure_rolls_back_local_state(conn, monkeypatch, suppressed):
+    import sqlite3
+
+    customer, outbox_id = _queued_flush_fixture(conn)
+    if suppressed:
+        rx.set_suppression(conn, customer, do_not_contact=True, now=NOW)
+    prior_events = rx.customer_events(conn, customer)
+
+    def unavailable(*args, **kwargs):
+        raise sqlite3.OperationalError("synthetic audit failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rx, "_insert_event", unavailable)
+        with pytest.raises(sqlite3.OperationalError, match="synthetic audit failure"):
+            rx.flush_outbox(conn, now=NOW)
+    assert [(r["id"], r["status"]) for r in rx.outbox(conn)] == [(outbox_id, "queued")]
+    assert rx.send_log(conn) == []
+    assert rx.customer_events(conn, customer) == prior_events
+    assert not conn.in_transaction
+    assert len(rx.flush_outbox(conn, now=NOW)) == 1
+    assert rx.flush_outbox(conn, now=NOW) == []
+    assert len(rx.send_log(conn)) == (0 if suppressed else 1)
+
+
+@pytest.mark.parametrize("interleave", ["new_suppression", "already_flushed"])
+def test_flush_rechecks_after_outer_queue_selection(conn, settings, monkeypatch, interleave):
+    from mavenu.db import get_connection
+
+    customer, outbox_id = _queued_flush_fixture(conn)
+    original = rx.outbox
+
+    def select_then_write(connection, **options):
+        rows = original(connection, **options)
+        if connection is conn and options.get("status") == "queued":
+            writer = get_connection(settings.db_path)
+            try:
+                if interleave == "new_suppression":
+                    rx.set_suppression(writer, customer, active_job=True, now=NOW)
+                else:
+                    assert len(rx.flush_outbox(writer, now=NOW)) == 1
+            finally:
+                writer.close()
+        return rows
+
+    class NoSecondAttempt:
+        name = "record-only"
+
+        def send(self, *args):
+            pytest.fail("adapter should not be called")
+
+    monkeypatch.setattr(rx, "outbox", select_then_write)
+    result = rx.flush_outbox(conn, NoSecondAttempt(), now=NOW)
+    if interleave == "new_suppression":
+        assert [(r["outbox_id"], r["reason"]) for r in result] == [(outbox_id, "active_job")]
+        assert rx.send_log(conn) == []
+    else:
+        assert result == []
+        assert [r["outbox_id"] for r in rx.send_log(conn)] == [outbox_id]
+
+
+def test_flush_preserves_caller_owned_transaction(conn):
+    customer, _ = _queued_flush_fixture(conn)
+    prior = rx.customer_events(conn, customer)
+    conn.execute("BEGIN")
+    conn.execute("UPDATE reactivation_customers SET active_job = 1 WHERE id = ?", (customer,))
+    assert rx.flush_outbox(conn, now=NOW)[0]["status"] == "suppressed"
+    assert conn.in_transaction
+    conn.rollback()
+    assert rx.outbox(conn)[0]["status"] == "queued"
+    assert not rx.get_customer(conn, customer)["active_job"]
+    assert rx.customer_events(conn, customer) == prior

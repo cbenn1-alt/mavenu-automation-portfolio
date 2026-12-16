@@ -63,3 +63,11 @@ vocabulary (Implemented / Tested / Simulated / Demo).
   consent/opt-out legal review for real outreach (see SECURITY.md), and
   any claim that synthetic attribution numbers represent real campaign
   performance.
+
+The local stub flush rechecks both the queue row and current suppression under
+the per-row writer scope immediately before any adapter call. A suppressed
+row does not call the adapter; its status and audit event commit together.
+For an eligible row, the local attempt log, status and audit event likewise
+commit together and roll back on database failure. Caller transactions are
+not committed by flush; the durable audit lives in SQLite. The transaction
+does not undo external side effects and is not a live delivery guarantee.
