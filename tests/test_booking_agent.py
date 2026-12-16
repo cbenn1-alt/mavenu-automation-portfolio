@@ -55,6 +55,48 @@ def run_script(conn, script, adapter=None, policy=None):
     return pid, results
 
 
+class RecordingOfferAdapter(DemoBookingAdapter):
+    def __init__(self):
+        super().__init__()
+        self.calls = []
+
+    def get_availability(self, window_hint):
+        return [{"slot_id": "offered-001", "when": "Wednesday at 2 pm"}]
+
+    def create_booking(self, payload):
+        self.calls.append(dict(payload))
+        return super().create_booking(payload)
+
+
+def test_confirmation_books_the_offered_slot_not_the_preference(conn):
+    adapter = RecordingOfferAdapter()
+    pid, states = run_script(conn, HAPPY_SCRIPT, adapter=adapter)
+    assert "Wednesday at 2 pm" in states[-2]["agent_message"]
+    assert states[-1]["state"] == BOOKED
+    assert len(adapter.calls) == 1
+    assert adapter.calls[0]["window"] == "tuesday morning"
+    assert adapter.calls[0]["slot_id"] == "offered-001"
+    assert adapter.calls[0]["slot_when"] == "Wednesday at 2 pm"
+    booking = ba.list_bookings(conn)[0]
+    assert booking["conversation_public_id"] == pid
+    assert booking["slot_when"] == "Wednesday at 2 pm"
+
+
+def test_confirmation_without_recorded_offer_hands_off_without_booking(conn):
+    adapter = RecordingOfferAdapter()
+    pid, states = run_script(conn, HAPPY_SCRIPT[:-1], adapter=adapter)
+    assert states[-1]["state"] == CONFIRM
+    conn.execute("""
+        UPDATE booking_turns SET decision_json = '{}'
+        WHERE id = (SELECT MAX(id) FROM booking_turns)
+    """)
+    conn.commit()
+    result = ba.send_turn(conn, pid, "yes", now=NOW, adapter=adapter)
+    assert result["state"] == HANDOFF and result["handoff_reason"] == "booking_failed"
+    assert not adapter.calls
+    assert not ba.list_bookings(conn)
+
+
 def test_start_does_not_reuse_deleted_synthetic_conversation_id(conn):
     first = ba.start_conversation(conn, now=NOW)
     removed = ba.start_conversation(conn, now=NOW)

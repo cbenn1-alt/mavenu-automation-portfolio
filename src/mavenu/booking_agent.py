@@ -502,6 +502,31 @@ def _log_agent_turn(
     )
 
 
+def _recorded_offer(conn: sqlite3.Connection, conversation_id: int) -> Optional[tuple[str, str]]:
+    """Return the slot shown by the agent's preceding confirmation prompt."""
+    row = conn.execute(
+        "SELECT decision_json FROM booking_turns "
+        "WHERE conversation_id = ? AND role = 'agent' ORDER BY turn_index DESC LIMIT 1",
+        (conversation_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    try:
+        decision = json.loads(row["decision_json"])
+    except json.JSONDecodeError:
+        return None
+    if (not isinstance(decision, dict) or decision.get("state_after") != CONFIRM
+            or decision.get("action") != "ask"):
+        return None
+    extracted = decision.get("extracted")
+    if not isinstance(extracted, dict):
+        return None
+    slot_id, slot_when = extracted.get("offered_slot_id"), extracted.get("offered_slot_when")
+    if not all(isinstance(value, str) and value.strip() for value in (slot_id, slot_when)):
+        return None
+    return slot_id, slot_when
+
+
 def _complete_booking(
     conn: sqlite3.Connection,
     conversation: sqlite3.Row,
@@ -519,11 +544,16 @@ def _complete_booking(
         "contact_name": filled.get("contact_name"),
         "contact_phone": filled.get("contact_phone"),
     }
+    offer = _recorded_offer(conn, conversation["id"])
     try:
+        if offer is None:
+            raise BookingError("no recorded confirmation offer")
+        slot_id, slot_when = offer
+        payload.update(slot_id=slot_id, slot_when=slot_when)
         ref = adapter.create_booking(payload)
     except BookingError as exc:
         reason = "booking_failed"
-        detail = f"booking adapter '{adapter.name}' failed: {exc}"
+        detail = (str(exc) if offer is None else f"booking adapter '{adapter.name}' failed: {exc}")
         handoff_result = DialogueManager()._handoff(CONFIRM, reason, detail, 0.0)
         _log_agent_turn(conn, conversation["id"], handoff_result, now)
         _escalate(conn, conversation, reason, detail, now)
@@ -532,7 +562,6 @@ def _complete_booking(
         return _turn_payload(conversation["public_id"], handoff_result)
 
     # Adapter confirmed -> and only now -> persist the booking.
-    slot_when = filled.get("window", "")
     conn.execute(
         """
         INSERT INTO booking_bookings

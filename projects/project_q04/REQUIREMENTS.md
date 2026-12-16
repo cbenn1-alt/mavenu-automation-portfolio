@@ -37,7 +37,10 @@ see EVIDENCE_MATRIX.md).
 10. **Booking confirmation gate**: a `booking_bookings` row is written
     only after `BookingAdapter.create_booking()` returns a reference.
     Adapter failure preserves the conversation and hands off
-    (`booking_failed`); zero bookings without adapter confirmation.
+    (`booking_failed`); zero bookings without adapter confirmation. The
+    adapter receives the ID and display time from the preceding confirmation
+    prompt; the booked time is not the caller’s preference. A missing offer
+    hands off without calling the booking adapter.
 11. **Confirm semantics**: "yes" books; "no" hands off (`slot_declined`);
     an unparseable answer hands off (`low_confidence`).
 12. **Terminal states**: `booked` and `handoff` accept no further turns
