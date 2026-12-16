@@ -28,7 +28,7 @@
 
 - **Zero cost / stdlib only** at runtime (`csv`, `sqlite3`, `decimal`, `wsgiref`, `json`, `re`, `datetime`); no network calls; no paid services.
 - **Determinism**: the same CSVs + clock produce the same matches and exceptions (frozen-clock tests). Candidate scoring does not inherit caller Decimal precision or traps.
-- **Auditability**: every match explanation, every exception transition, and every run is a database row (queryable) plus a structured JSON log line.
+- **Auditability**: every match explanation, every exception transition, and every run is a database row (queryable) plus a structured JSON log line. Exact/fuzzy matches, refreshed exceptions, and the matching run record are saved together.
 - **Rollback**: migration `008_reconciliation.sql` ships with a tested down-step.
 - **Honest labeling**: SYNTHETIC DEMO DATA banner; README honest-status table; SECURITY.md documents what a real deployment would still need.
 

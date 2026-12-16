@@ -800,3 +800,33 @@ def test_ingest_rows_exceptions_and_run_are_atomic(conn, ingest, csv_text, kind,
     if nested:
         conn.rollback()
         assert list(conn.iterdump()) == original
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_match_run_rolls_back_matches_and_exceptions_if_run_audit_fails(conn, nested):
+    load_fixture(conn)
+    conn.execute("""
+        CREATE TEMP TRIGGER test_reject_match_run
+        BEFORE INSERT ON recon_runs
+        WHEN NEW.kind = 'match'
+        BEGIN
+            SELECT RAISE(ABORT, 'synthetic match audit failure');
+        END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("UPDATE recon_invoices SET customer = 'caller' WHERE invoice_id = 'INV-0001'")
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic match audit failure"):
+        run_match(conn, actor="test", now=NOW)
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+    conn.execute("DROP TRIGGER test_reject_match_run")
+    recovered = run_match(conn, actor="test", now=NOW)
+    assert recovered["exact_matches"] == EXPECTED["exact_matches"]
+    assert recovered["fuzzy_matches"] == EXPECTED["fuzzy_matches"]
+    assert recovered["exceptions_open"] == EXPECTED["open_exceptions"]
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
