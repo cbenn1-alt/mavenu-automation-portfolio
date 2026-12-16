@@ -631,3 +631,74 @@ def test_customer_control_and_its_audit_commit_or_rollback_together(
     assert change(conn, cid)[field] == expected
     assert rx.get_customer(conn, cid)[field] == expected
     assert [r["event_type"] for r in rx.customer_events(conn, cid)].count(event_type) == 1
+
+
+def test_scheduler_applies_frequency_cap_to_each_due_step(conn):
+    customer = make_customer(conn)
+    add_job(conn, customer["id"], "2024-06-01T12:00:00+00:00", 45000)
+    rx.score_customers(conn, now=NOW - timedelta(days=30))
+    assert rx.get_customer(conn, customer["id"])["segment"] == "churned"
+    for segment, count in (("dormant", 3), ("cooling", 2)):
+        for step in range(1, count + 1):
+            conn.execute(
+                """INSERT INTO reactivation_outbox
+                   (idempotency_key, customer_id, segment, step_index, channel,
+                    scheduled_for, status, recipient_label, subject, body, created_at)
+                   VALUES (?, ?, ?, ?, 'email', ?, 'sent', 'synthetic', 'demo', 'demo', ?)""",
+                (f"rx:{customer['id']}:seg:{segment}:step:{step}", customer["id"], segment,
+                 step, NOW.isoformat(), NOW.isoformat()),
+            )
+    conn.commit()
+    result = rx.run_winback(conn, now=NOW)
+    assert [r["step_index"] for r in result["queued"]] == [1]
+    assert result["skipped"] == [{"public_id": customer["public_id"], "reason": "frequency_cap"}]
+    assert len(rx.outbox(conn)) == rx.GLOBAL_TOUCH_CAP_PER_90_DAYS == 6
+    assert rx.run_winback(conn, now=NOW)["queued"] == []
+
+
+def test_scheduler_rechecks_control_after_customer_listing(conn, settings, monkeypatch):
+    from mavenu.db import get_connection
+
+    customer = make_customer(conn)
+    add_job(conn, customer["id"], "2024-06-01T12:00:00+00:00", 45000)
+    rx.score_customers(conn, now=NOW)
+    original = rx.list_customers
+
+    def interleaved(reader, **options):
+        rows = original(reader, **options)
+        writer = get_connection(settings.db_path)
+        try:
+            rx.set_suppression(writer, customer["id"], do_not_contact=True, now=NOW)
+        finally:
+            writer.close()
+        return rows
+
+    monkeypatch.setattr(rx, "list_customers", interleaved)
+    result = rx.run_winback(conn, now=NOW)
+    assert result == {"queued": [], "skipped": [
+        {"public_id": customer["public_id"], "reason": "suppressed:do_not_contact"},
+    ]}
+    assert rx.outbox(conn) == []
+
+
+def test_scheduler_rolls_back_customer_queue_when_second_audit_fails(conn, monkeypatch):
+    import sqlite3
+
+    customer = make_customer(conn)
+    add_job(conn, customer["id"], "2024-06-01T12:00:00+00:00", 45000)
+    rx.score_customers(conn, now=NOW - timedelta(days=30))
+    original = rx._insert_event
+    prior = rx.customer_events(conn, customer["id"])
+
+    def fail_second(connection, cid, event_type, actor, detail, created):
+        if event_type == "touch.queued" and detail["step_index"] == 2:
+            raise sqlite3.OperationalError("synthetic second audit failure")
+        return original(connection, cid, event_type, actor, detail, created)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rx, "_insert_event", fail_second)
+        with pytest.raises(sqlite3.OperationalError, match="synthetic second audit failure"):
+            rx.run_winback(conn, now=NOW)
+    assert rx.outbox(conn) == []
+    assert rx.customer_events(conn, customer["id"]) == prior
+    assert [r["step_index"] for r in rx.run_winback(conn, now=NOW)["queued"]] == [1, 2]
