@@ -123,3 +123,10 @@ with an outbox queue — it does not send real messages.
 Real message delivery, scheduled execution, multi-user auth, retention
 enforcement, CAN-SPAM/TCPA review (documented as required before any real
 deployment — see SECURITY.md).
+
+### Browser estimate amounts
+
+The create form converts ordinary decimal dollars to exact integer cents;
+amounts containing a nonzero fractional cent or exceeding the stored cents
+range are rejected before writing. Estimate lists, details, and report totals
+display integer cents exactly, without floating-point dollar conversion.
