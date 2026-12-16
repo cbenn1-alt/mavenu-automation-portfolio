@@ -308,3 +308,31 @@ def test_keyed_creation_leaves_caller_in_control(conn):
     assert conn.in_transaction
     conn.rollback()
     assert list(conn.iterdump()) == before
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_unsubscribe_records_flag_and_audit_atomically(conn, nested):
+    estimate = make_estimate(conn, "sent")
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_unsubscribe_audit BEFORE INSERT ON estimate_events
+        WHEN NEW.event_type = 'estimate.unsubscribed'
+        BEGIN SELECT RAISE(ABORT, 'synthetic unsubscribe audit failure'); END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("BEGIN")
+        conn.execute("CREATE TABLE unsubscribe_caller_work (value TEXT)")
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic unsubscribe audit failure"):
+        es.set_unsubscribed(conn, estimate["public_id"], "reviewer", now=T0)
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+
+    conn.execute("DROP TRIGGER fail_unsubscribe_audit")
+    result = es.set_unsubscribed(conn, estimate["public_id"], "reviewer", now=T0)
+    assert result["unsubscribed"] == 1
+    assert es.estimate_events(conn, estimate["id"])[-1]["actor"] == "reviewer"
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
