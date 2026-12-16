@@ -271,3 +271,30 @@ def test_api_cadence_rules_rejects_nonfinite_and_oversized_delays(app):
         assert b"rules[0].days_after_sent" in body
     status, _, current = api(app, "GET", "/api/cadence/rules")
     assert status == 200 and current == original
+
+
+@pytest.mark.parametrize("amount", [True, 12.75, 12.0, 2**63, "12.75", "1e2"])
+def test_api_estimate_rejects_noninteger_or_out_of_range_amount_without_writes(app, settings, amount):
+    from mavenu.db import get_connection
+
+    conn = get_connection(settings.db_path)
+    try:
+        before = list(conn.iterdump())
+        status, _, body = api(app, "POST", "/api/estimates", {**GOOD_JSON, "amount_cents": amount})
+        assert status == 422
+        assert "amount_cents" in json.loads(body)["error"]["fields"]
+        assert list(conn.iterdump()) == before
+    finally:
+        conn.close()
+
+
+def test_api_estimate_accepts_exact_integer_string_at_storage_limit(app):
+    cents = 2**63 - 1
+    status, _, body = api(app, "POST", "/api/estimates", {**GOOD_JSON, "amount_cents": str(cents)})
+    assert status == 201
+    public_id = json.loads(body)["public_id"]
+    status, _, body = api(app, "GET", f"/api/estimates/{public_id}")
+    assert status == 200
+    assert json.loads(body)["amount_cents"] == cents
+    assert es.format_amount(cents) == "$92,233,720,368,547,758.07"
+    assert es.format_amount(1) == "$0.01"

@@ -11,7 +11,9 @@ with an outbox queue — it does not send real messages.
 - FR-1.1 Create estimates with: synthetic customer name (required,
   ≤120 chars), service type (one of `hvac`, `plumbing`, `electrical`,
   `roofing`, `landscaping`), estimator label (required, ≤80 chars),
-  amount in cents (positive integer), notes (≤2000 chars).
+  amount in cents (positive integer within SQLite's signed 64-bit limit),
+  notes (≤2000 chars). Browser integer strings are accepted; booleans and
+  floating-point amounts are not rounded or coerced. Display uses exact cents.
 - FR-1.2 Public IDs are sequential (`EST-000001`…); new estimates start
   in `draft`.
 - FR-1.3 Client `Idempotency-Key` replay (header or form field) returns
