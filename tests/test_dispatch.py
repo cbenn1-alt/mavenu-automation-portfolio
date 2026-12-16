@@ -569,6 +569,45 @@ def test_rejects_policy_outputs_that_do_not_account_for_jobs_exactly(conn, fault
     assert conn.execute("SELECT COUNT(*) FROM dispatch_events").fetchone()[0] == count
 
 
+@pytest.mark.parametrize(("field", "value"), [
+    ("total_cost", 0.01), ("total_cost", float("inf")), ("total_cost", 10**400),
+    ("total_travel", 1), ("total_lateness", 90),
+])
+def test_rejects_policy_scores_that_do_not_match_the_verified_schedule(conn, field, value):
+    create_tech(conn, _tech(), actor="test")
+    create_job(conn, _job(), actor="test")
+    prior = run_solver(conn, actor="test")
+
+    class IncorrectScore(GreedyLocalImprovementPolicy):
+        def solve(self, jobs, techs, pins):
+            result = super().solve(jobs, techs, pins)
+            setattr(result, field, value)
+            return result
+
+    with pytest.raises(DispatchError, match="score does not match"):
+        run_solver(conn, policy=IncorrectScore(), actor="test")
+    assert d.latest_run_id(conn) == prior["run_id"]
+    events = conn.execute("SELECT run_id FROM dispatch_events WHERE event_type='run.completed'")
+    assert [row["run_id"] for row in events] == [prior["run_id"]]
+
+
+def test_stored_dispatch_score_uses_canonical_recomputation(conn):
+    create_tech(conn, _tech(), actor="test")
+    create_job(conn, _job(), actor="test")
+    exact = run_solver(conn, actor="test")
+
+    class HarmlessFloatingNoise(GreedyLocalImprovementPolicy):
+        def solve(self, jobs, techs, pins):
+            result = super().solve(jobs, techs, pins)
+            result.total_cost += 1e-13
+            return result
+
+    rounded = run_solver(conn, policy=HarmlessFloatingNoise(), actor="test")
+    assert rounded["total_cost"] == exact["total_cost"]
+    assert rounded["cost_gap_pct"] == exact["cost_gap_pct"]
+    assert d.run_detail(conn, rounded["run_id"])["run"]["total_cost"] == exact["total_cost"]
+
+
 def test_pin_forces_non_greedy_choice(conn):
     # Two techs, one hvac job next to tech B's home: greedy picks B, but a
     # pin to A must win and be labeled PINNED.
