@@ -49,6 +49,7 @@ covered by automated tests; the evidence matrix maps each to its tests.
   or differing): **−0.20 penalty** (documented adversarial guard).
 - Thresholds: **match ≥ 0.85**, **review ≥ 0.60**, else **no-match**.
   Boundaries are inclusive and boundary-tested.
+- The default scorer uses half-even rounding independent of caller Decimal settings.
 - The scorer is deterministic: identical rows → identical score.
 - The scorer is a transparent formula, never described as a trained model.
 

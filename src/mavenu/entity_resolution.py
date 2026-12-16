@@ -44,7 +44,8 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import (Context, Decimal, DivisionByZero, InvalidOperation,
+                     Overflow, ROUND_HALF_EVEN, localcontext)
 from difflib import SequenceMatcher
 from typing import Any, Mapping, Optional, Protocol
 
@@ -56,6 +57,14 @@ SCORER_VERSION = "q06-scorer/1"
 # ---------------------------------------------------------------------------
 # Documented scoring policy
 # ---------------------------------------------------------------------------
+
+# Preserve the original scoring math without inheriting the caller's settings.
+_SCORING_CONTEXT = Context(
+    prec=28, rounding=ROUND_HALF_EVEN, Emin=-999999, Emax=999999,
+    capitals=1, clamp=0, flags=[],
+    traps=[InvalidOperation, DivisionByZero, Overflow],
+)
+
 
 #: Feature weights. They sum to 1.00; the total is a weighted sum of
 #: per-feature similarities, each in 0.00..1.00.
@@ -119,6 +128,10 @@ class DeterministicDemoScorer:
     name = "deterministic-demo-v1"
 
     def score(self, a: Mapping[str, Any], b: Mapping[str, Any]) -> PairScore:
+        with localcontext(_SCORING_CONTEXT):
+            return self._score(a, b)
+
+    def _score(self, a: Mapping[str, Any], b: Mapping[str, Any]) -> PairScore:
         components: dict[str, str] = {}
         reasons: list[str] = []
 
