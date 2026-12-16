@@ -845,3 +845,59 @@ def test_migration_009_down_step_rolls_back_for_real(er_conn):
     assert "009_entity_resolution.sql" in applied
     assert conn.execute(
         "SELECT COUNT(*) AS c FROM er_contacts").fetchone()["c"] == 0
+
+
+@pytest.mark.parametrize("outer_transaction", [False, True])
+def test_failed_resolution_run_does_not_leave_partial_batch(conn, outer_transaction):
+    er.ingest_source(conn, label="fixture-a", source_kind="spreadsheet",
+                     csv_text=make_csv(A_ROWS[:2]), actor="test")
+    er.ingest_source(conn, label="fixture-b", source_kind="form",
+                     csv_text=make_csv(B_ROWS[:2]), actor="test")
+    before_outer = list(conn.iterdump())
+    if outer_transaction:
+        conn.execute("UPDATE er_contacts SET raw_notes = 'caller note' WHERE id = 1")
+    before = list(conn.iterdump())
+
+    class UnavailableScorer(er.DeterministicDemoScorer):
+        calls = 0
+
+        def score(self, left, right):
+            self.calls += 1
+            if self.calls == 2:
+                raise RuntimeError("synthetic scoring failure")
+            return super().score(left, right)
+
+    with pytest.raises(RuntimeError, match="synthetic scoring failure"):
+        er.run_resolution(conn, scorer=UnavailableScorer(), actor="test")
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is outer_transaction
+    assert er.run_resolution(conn, actor="test")["pairs_scored"] > 0
+    assert conn.in_transaction is outer_transaction
+    assert {row[0] for row in conn.execute("SELECT state FROM er_merge_proposals")} == {"proposed"}
+    if outer_transaction:
+        conn.rollback()
+        assert list(conn.iterdump()) == before_outer
+
+
+def test_resolution_proposal_audit_failure_rolls_back_the_run(conn, monkeypatch):
+    er.ingest_source(conn, label="fixture-a", source_kind="spreadsheet",
+                     csv_text=make_csv(A_ROWS[:2]), actor="test")
+    er.ingest_source(conn, label="fixture-b", source_kind="form",
+                     csv_text=make_csv(B_ROWS[:2]), actor="test")
+    before = list(conn.iterdump())
+    record_event = er._record_event
+    proposals = 0
+
+    def fail_second_proposal(connection, kind, key, event, *args, **kwargs):
+        nonlocal proposals
+        if event == "merge.proposed":
+            proposals += 1
+            if proposals == 2:
+                raise RuntimeError("synthetic proposal audit failure")
+        return record_event(connection, kind, key, event, *args, **kwargs)
+
+    monkeypatch.setattr(er, "_record_event", fail_second_proposal)
+    with pytest.raises(RuntimeError, match="synthetic proposal audit failure"):
+        er.run_resolution(conn, actor="test")
+    assert list(conn.iterdump()) == before
+    assert not conn.in_transaction

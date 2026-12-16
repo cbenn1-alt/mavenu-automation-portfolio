@@ -59,3 +59,10 @@ estimate. Status vocabulary: `Implemented`, `Tested`, `Simulated`, `Demo`
 - **Not demonstrated:** real-PII handling (hashing documented, not
   implemented), phonetic/learned matchers, load at scale, concurrent
   writers, authenticated multi-user access.
+
+## Atomic resolution runs
+
+A scoring or proposal-audit failure rolls back normalization, blocks, pairs,
+scores, proposals and the run record together. A successful run still only
+proposes merges; confirmation remains a separate human decision. A caller
+transaction continues to control the final commit.
