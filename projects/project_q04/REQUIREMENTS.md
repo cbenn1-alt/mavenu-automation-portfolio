@@ -33,7 +33,9 @@ see EVIDENCE_MATRIX.md).
    logged total can never exceed 16 (fuzz-verified).
 9. **Availability from the adapter only**: the confirm prompt offers only
    slots returned by `BookingAdapter.get_availability`; the agent never
-   invents times. Empty availability or a declared adapter availability failure hands off (`booking_failed`). No offer is invented.
+   invents times. Empty availability, a declared availability failure, or a malformed first
+   offer hands off (`booking_failed`). The first offer must contain a nonblank
+   string slot ID and time. No offer is invented, retried, or substituted.
 10. **Booking confirmation gate**: a `booking_bookings` row is written
     only after `BookingAdapter.create_booking()` returns a nonblank string
     reference. A missing or invalid reference is not treated as a local

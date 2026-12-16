@@ -879,3 +879,51 @@ def test_valid_booking_reference_is_preserved_exactly(conn):
     assert turns[-1]["state"] == BOOKED
     assert ba.get_conversation(conn, pid)["booking_ref"] == " QB-EXACT "
     assert ba.list_bookings(conn)[0]["booking_ref"] == " QB-EXACT "
+
+
+@pytest.mark.parametrize("first_offer", [
+    {}, {"slot_id": "fixture", "when": "  "},
+    {"slot_id": "", "when": "Wednesday at 2 pm"},
+    {"slot_id": 42, "when": "Wednesday at 2 pm"},
+    "not an offer",
+])
+def test_malformed_first_offer_hands_off_without_substitution(conn, first_offer):
+    class MalformedOfferAdapter(DemoBookingAdapter):
+        checks = 0
+
+        def get_availability(self, window_hint):
+            self.checks += 1
+            return [first_offer, {"slot_id": "fallback", "when": "Friday at 3 pm"}]
+
+        def create_booking(self, payload):
+            pytest.fail("A malformed offer must never reach create_booking")
+
+    adapter = MalformedOfferAdapter()
+    pid, states = run_script(conn, HAPPY_SCRIPT[:-1], adapter=adapter)
+    assert adapter.checks == 1
+    assert states[-1]["state"] == HANDOFF
+    assert states[-1]["handoff_reason"] == "booking_failed"
+    assert "Friday" not in states[-1]["agent_message"]
+    queue_item = ba.handoff_queue(conn)[0]
+    assert queue_item["conversation_public_id"] == pid
+    assert queue_item["reason_detail"] == (
+        "the booking system did not return a valid opening; a human will follow up"
+    )
+    assert ba.list_bookings(conn) == []
+
+
+def test_empty_availability_keeps_existing_handoff_reason(conn):
+    class EmptyAvailabilityAdapter(DemoBookingAdapter):
+        def get_availability(self, window_hint):
+            return []
+
+        def create_booking(self, payload):
+            pytest.fail("Empty availability must never reach create_booking")
+
+    _, states = run_script(conn, HAPPY_SCRIPT[:-1], adapter=EmptyAvailabilityAdapter())
+    assert states[-1]["state"] == HANDOFF
+    assert states[-1]["handoff_reason"] == "booking_failed"
+    assert ba.handoff_queue(conn)[0]["reason_detail"] == (
+        "the booking system returned no availability; a human will follow up"
+    )
+    assert ba.list_bookings(conn) == []

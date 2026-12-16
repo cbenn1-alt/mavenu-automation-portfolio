@@ -461,18 +461,22 @@ def _send_turn(conn, public_id, text, now, adapter, policy) -> dict[str, Any]:
             # A known adapter outage also needs a human; don't expose error text.
             slots = []
             detail = "the booking system could not check availability; a human will follow up"
-        if not slots:
+        offer = slots[0] if slots else None
+        slot_id = offer.get("slot_id") if isinstance(offer, Mapping) else None
+        slot_when = offer.get("when") if isinstance(offer, Mapping) else None
+        if not (isinstance(slot_id, str) and slot_id.strip()
+                and isinstance(slot_when, str) and slot_when.strip()):
             # No verified availability from the adapter -> never invent times.
+            if slots:
+                detail = "the booking system did not return a valid opening; a human will follow up"
             reason = "booking_failed"
             result = manager._handoff(CONFIRM, reason, detail, 0.0)
             _log_agent_turn(conn, conversation["id"], result, now)
             _escalate(conn, conversation, reason, detail, now)
             _set_state(conn, conversation["id"], HANDOFF, now, handoff_reason=reason)
             return _turn_payload(public_id, result)
-        offer = slots[0]
-        result.agent_message = DialogueManager.confirm_prompt(offer["when"], offer["slot_id"])
-        result.extracted = {"offered_slot_id": offer["slot_id"],
-                            "offered_slot_when": offer["when"]}
+        result.agent_message = DialogueManager.confirm_prompt(slot_when, slot_id)
+        result.extracted = {"offered_slot_id": slot_id, "offered_slot_when": slot_when}
 
     _set_state(conn, conversation["id"], result.state, now)
     _log_agent_turn(conn, conversation["id"], result, now)
