@@ -40,6 +40,7 @@ import io
 import json
 import sqlite3
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -290,9 +291,14 @@ def ingest_source(
 
     reader = csv.DictReader(io.StringIO(csv_text or ""))
     headers = [h.strip() if h else "" for h in (reader.fieldnames or [])]
+    duplicates = sorted(name for name, count in Counter(headers).items() if count > 1)
+    if duplicates:
+        names = ", ".join(repr(name) for name in duplicates)
+        raise ValueError(f"CSV has duplicate column headings: {names}")
     missing = [c for c in CONTACT_COLUMNS if c not in headers]
     if missing:
         raise ValueError(f"CSV is missing required columns: {', '.join(missing)}")
+    reader.fieldnames = headers
 
     cur = conn.execute(
         "INSERT OR IGNORE INTO er_sources (label, source_kind, ingested_at) "
