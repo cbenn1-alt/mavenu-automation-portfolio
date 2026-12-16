@@ -143,3 +143,7 @@ Browser and API estimate detail read the estimate and audit events from one
 SQLite snapshot. The browser's matching outbox rows share that snapshot and
 are capped at 100 for the requested estimate. Read scopes preserve the
 caller's transaction.
+
+Estimate browser forms, lists, details, and report labels display submitted
+text literally using HTML encoding, including quote delimiters in redisplayed
+form values. Stored values and JSON API responses are unchanged.

@@ -350,3 +350,47 @@ def test_q02_browser_rejects_subcent_and_out_of_range_without_writes(app):
         assert conn.execute("SELECT COUNT(*) FROM estimate_idempotency_keys").fetchone()[0] == 0
     finally:
         conn.close()
+
+
+def test_q02_browser_labels_render_as_literal_text(app):
+    form = {
+        "customer_name": 'A & B <Service> "North"',
+        "service": "plumbing",
+        "estimator": 'Field & Desk <Team>',
+        "notes": 'Use "east" & <west> doors.',
+        "amount": "50.00",
+    }
+    status, _, invalid = wsgi_call(
+        app, "POST", "/project_q02/estimates",
+        body=urlencode({**form, "amount": "invalid"}).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 422
+    assert b'value="A &amp; B &lt;Service&gt; &quot;North&quot;"' in invalid
+    assert b'Use &quot;east&quot; &amp; &lt;west&gt; doors.' in invalid
+
+    status, headers, _ = wsgi_call(
+        app, "POST", "/project_q02/estimates", body=urlencode(form).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 303
+    status, _, listing = wsgi_call(app, "GET", "/project_q02")
+    assert status == 200
+    assert b"A &amp; B &lt;Service&gt;" in listing and b"<Service>" not in listing
+    status, _, detail = wsgi_call(app, "GET", headers["Location"])
+    assert status == 200
+    assert b'Use &quot;east&quot; &amp; &lt;west&gt; doors.' in detail
+    assert b"<Service>" not in detail
+
+    pid = headers["Location"].rsplit("/", 1)[1]
+    conn = app._conn()
+    try:
+        es.transition_estimate(conn, pid, "sent", "Reviewer & <Ops>", now=T0)
+    finally:
+        conn.close()
+    status, _, detail = wsgi_call(app, "GET", headers["Location"])
+    assert status == 200 and b"Reviewer &amp; &lt;Ops&gt;" in detail
+    status, _, report = wsgi_call(app, "GET", "/project_q02/reports")
+    assert status == 200 and b"Field &amp; Desk &lt;Team&gt;" in report
+    status, _, body = api(app, "GET", f"/api/estimates/{pid}")
+    assert status == 200 and json.loads(body)["customer_name"] == form["customer_name"]
