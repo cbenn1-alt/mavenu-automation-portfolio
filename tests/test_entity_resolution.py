@@ -991,3 +991,35 @@ def test_contact_ingest_audit_failure_is_not_a_rejected_input_row(
     if outer_transaction:
         conn.rollback()
         assert list(conn.iterdump()) == before_outer
+
+
+@pytest.mark.parametrize("outer_transaction", [False, True])
+def test_confirm_merge_rolls_back_if_audit_event_fails(
+    er_conn, monkeypatch, outer_transaction,
+):
+    conn, ids, _ = er_conn
+    proposal_id = _proposal_for_pair(conn, *dup_pairs(ids)[0])["id"]
+    before_outer = list(conn.iterdump())
+    if outer_transaction:
+        conn.execute(
+            "UPDATE er_contacts SET raw_notes = 'caller note' WHERE id = ?", (ids["a"][-1],)
+        )
+    before = list(conn.iterdump())
+    write_event = er._record_event
+
+    def fail_confirmed_audit(connection, kind, key, event, *args, **kwargs):
+        if event == "merge.confirmed":
+            raise RuntimeError("synthetic confirmation audit failure")
+        return write_event(connection, kind, key, event, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(er, "_record_event", fail_confirmed_audit)
+        with pytest.raises(RuntimeError, match="synthetic confirmation audit failure"):
+            er.confirm_merge(conn, proposal_id, actor="reviewer")
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is outer_transaction
+    assert er.confirm_merge(conn, proposal_id, actor="reviewer") > 0
+    assert conn.in_transaction is outer_transaction
+    if outer_transaction:
+        conn.rollback()
+        assert list(conn.iterdump()) == before_outer

@@ -86,3 +86,10 @@ Input validation errors remain per-row feedback. A database or audit error
 rolls back the entire import, including source, contacts, audit, and run
 record, without committing or discarding work owned by the caller. A later
 retry can ingest the same source normally.
+
+## Atomic human confirmation
+
+Confirming a proposed merge saves both contact changes, the proposal state,
+pre-images, provenance, and audit event together. If the audit write fails,
+no merge changes survive; a named human can retry the proposal. This does
+not change the human confirmation requirement or the reversal workflow.
