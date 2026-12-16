@@ -4,6 +4,7 @@ All data is synthetic. Amounts are invented; names are fictional stand-ins.
 """
 from datetime import datetime, timezone
 from decimal import Decimal
+import sqlite3
 
 import pytest
 
@@ -736,3 +737,34 @@ def test_candidate_score_does_not_inherit_caller_decimal_context():
         caller.clear_flags()
         assert score_candidate(**kwargs) == expected
         assert not any(caller.flags.values())
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_exception_transition_and_history_are_atomic(conn, nested):
+    load_fixture(conn)
+    run_match(conn, actor="test", now=NOW)
+    exc = list_exceptions(conn)[0]
+    conn.execute("""
+        CREATE TEMP TRIGGER test_reject_exception_history
+        BEFORE INSERT ON recon_exception_events
+        WHEN NEW.to_state = 'investigating'
+        BEGIN
+            SELECT RAISE(ABORT, 'synthetic history failure');
+        END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("UPDATE recon_exceptions SET actor = 'caller' WHERE id = ?", (exc["id"],))
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic history failure"):
+        transition_exception(conn, exc["id"], "investigating", actor="reviewer", now=NOW)
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+    conn.execute("DROP TRIGGER test_reject_exception_history")
+    updated = transition_exception(conn, exc["id"], "investigating", actor="reviewer", now=NOW)
+    assert updated["state"] == "investigating"
+    assert conn.in_transaction is nested
+    assert exception_history(conn, exc["id"])[-1]["actor"] == "reviewer"
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original

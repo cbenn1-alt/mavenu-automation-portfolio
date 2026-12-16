@@ -14,7 +14,7 @@
 | R6 | Fuzzy fallback pass: score candidates by amount (± tolerance), date window, and ID overlap; auto-match only at/above a documented threshold; **every match explained** | Implemented, Tested |
 | R7 | Below-threshold candidates are **never silently auto-matched**: they route to human review with candidate score breakdowns | Implemented, Tested |
 | R8 | Exception queue with kinds `unmatched_invoice`, `unmatched_payment`, `partial_payment`, `overpaid_invoice`, `duplicate_payment`, `review_candidate` — **each with a suggested next action** | Implemented, Tested |
-| R9 | Exception lifecycle `open → investigating → resolved \| written_off`, enforced in code; illegal transitions rejected; actor-stamped history | Implemented, Tested |
+| R9 | Exception lifecycle `open → investigating → resolved \| written_off`, enforced in code; illegal transitions rejected; state and actor-stamped history committed together | Implemented, Tested |
 | R10 | Partial-payment handling: invoice coverage computed as sum of matched payments; balances and overpayments reported as exceptions | Implemented, Tested |
 | R11 | Duplicate-payment protection: within-batch repeats raise a visible exception and are not double-counted; re-ingest produces zero duplicate matches | Implemented, Tested |
 | R12 | Aging report (current / 1–30 / 31–60 / 61–90 / 90+ days) whose bucket totals sum to the outstanding total | Implemented, Tested |

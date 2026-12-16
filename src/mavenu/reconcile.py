@@ -25,6 +25,7 @@ import json
 import re
 import sqlite3
 import sys
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Mapping, Optional
@@ -431,7 +432,7 @@ def _upsert_open_exception(
     return exc_id
 
 
-def _log_exception_event(
+def _insert_exception_event(
     conn: sqlite3.Connection,
     exception_id: int,
     from_state: Optional[str],
@@ -455,10 +456,42 @@ def _log_exception_event(
             moment.isoformat(timespec="seconds"),
         ),
     )
+
+
+def _log_exception_event(
+    conn: sqlite3.Connection,
+    exception_id: int,
+    from_state: Optional[str],
+    to_state: str,
+    actor: str,
+    detail: str,
+    moment: datetime,
+) -> None:
+    _insert_exception_event(conn, exception_id, from_state, to_state, actor, detail, moment)
     _log(actor, "reconciliation.exception_transition", {
         "exception_id": exception_id, "from_state": from_state,
         "to_state": to_state,
     })
+
+
+@contextmanager
+def _reconciliation_write(conn: sqlite3.Connection):
+    nested = conn.in_transaction
+    conn.execute("SAVEPOINT reconciliation_write" if nested else "BEGIN IMMEDIATE")
+    try:
+        yield
+        if nested:
+            conn.execute("RELEASE SAVEPOINT reconciliation_write")
+        else:
+            conn.commit()
+    except BaseException:
+        if conn.in_transaction:
+            if nested:
+                conn.execute("ROLLBACK TO SAVEPOINT reconciliation_write")
+                conn.execute("RELEASE SAVEPOINT reconciliation_write")
+            else:
+                conn.rollback()
+        raise
 
 
 def transition_exception(
@@ -473,21 +506,26 @@ def transition_exception(
     """Move an exception through the state machine. Illegal moves raise
     InvalidTransition. The transition is actor-stamped in the audit trail."""
     moment = _now_or(now)
-    row = conn.execute(
-        "SELECT * FROM recon_exceptions WHERE id = ?", (exception_id,)
-    ).fetchone()
-    if row is None:
-        raise KeyError(f"No exception with id {exception_id}.")
-    EXCEPTION_WORKFLOW.check(row["state"], to_state)
-    conn.execute(
-        "UPDATE recon_exceptions SET state = ?, actor = ?, updated_at = ? WHERE id = ?",
-        (to_state, actor, moment.isoformat(timespec="seconds"), exception_id),
-    )
-    _log_exception_event(conn, exception_id, row["state"], to_state, actor, detail, moment)
-    conn.commit()
-    updated = conn.execute(
-        "SELECT * FROM recon_exceptions WHERE id = ?", (exception_id,)
-    ).fetchone()
+    with _reconciliation_write(conn):
+        row = conn.execute(
+            "SELECT * FROM recon_exceptions WHERE id = ?", (exception_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"No exception with id {exception_id}.")
+        from_state = row["state"]
+        EXCEPTION_WORKFLOW.check(from_state, to_state)
+        conn.execute(
+            "UPDATE recon_exceptions SET state = ?, actor = ?, updated_at = ? WHERE id = ?",
+            (to_state, actor, moment.isoformat(timespec="seconds"), exception_id),
+        )
+        _insert_exception_event(conn, exception_id, from_state, to_state, actor, detail, moment)
+        updated = conn.execute(
+            "SELECT * FROM recon_exceptions WHERE id = ?", (exception_id,)
+        ).fetchone()
+    _log(actor, "reconciliation.exception_transition", {
+        "exception_id": exception_id, "from_state": from_state,
+        "to_state": to_state,
+    })
     return _exception_dict(updated)
 
 
