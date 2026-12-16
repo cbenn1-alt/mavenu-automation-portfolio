@@ -156,6 +156,18 @@ def ingest_invoices(
     invoice_id already present is an idempotent skip. Inserted rows are
     recorded in recon_runs.
     """
+    with _reconciliation_write(conn):
+        result = _ingest_invoices(conn, csv_text, actor, now)
+    if not any(error["row"] == 0 for error in result["errors"]):
+        _log(actor, "reconciliation.ingest_invoices", {
+            "batch": result["batch"], "inserted": result["inserted"],
+            "skipped": result["skipped_idempotent"],
+            "sanitized": result["sanitized"], "errors": len(result["errors"]),
+        })
+    return result
+
+
+def _ingest_invoices(conn, csv_text, actor, now):
     moment = _now_or(now)
     batch = _batch_label(moment)
     result: dict[str, Any] = {
@@ -170,7 +182,7 @@ def ingest_invoices(
     fatal = _validate_header(reader.fieldnames, INVOICE_COLUMNS)
     if fatal:
         result["errors"].append({"row": 0, **fatal})
-        _record_run(conn, "ingest_invoices", result, actor, moment)
+        _insert_run(conn, "ingest_invoices", result, actor, moment)
         return result
 
     for lineno, raw in enumerate(reader, start=1):
@@ -230,13 +242,7 @@ def ingest_invoices(
             ),
         )
         result["inserted"] += 1
-    conn.commit()
-    _record_run(conn, "ingest_invoices", result, actor, moment)
-    _log(actor, "reconciliation.ingest_invoices", {
-        "batch": batch, "inserted": result["inserted"],
-        "skipped": result["skipped_idempotent"],
-        "sanitized": result["sanitized"], "errors": len(result["errors"]),
-    })
+    _insert_run(conn, "ingest_invoices", result, actor, moment)
     return result
 
 
@@ -255,6 +261,23 @@ def ingest_payments(
     earlier batch is an idempotent skip (re-ingest produces zero duplicate
     matches).
     """
+    events: list[int] = []
+    with _reconciliation_write(conn):
+        result = _ingest_payments(conn, csv_text, actor, now, events)
+    for exc_id in events:
+        _log(actor, "reconciliation.exception_transition", {
+            "exception_id": exc_id, "from_state": None, "to_state": "open",
+        })
+    if not any(error["row"] == 0 for error in result["errors"]):
+        _log(actor, "reconciliation.ingest_payments", {
+            "batch": result["batch"], "inserted": result["inserted"],
+            "skipped": result["skipped_idempotent"],
+            "sanitized": result["sanitized"], "errors": len(result["errors"]),
+        })
+    return result
+
+
+def _ingest_payments(conn, csv_text, actor, now, events):
     moment = _now_or(now)
     batch = _batch_label(moment)
     result: dict[str, Any] = {
@@ -269,7 +292,7 @@ def ingest_payments(
     fatal = _validate_header(reader.fieldnames, PAYMENT_COLUMNS)
     if fatal:
         result["errors"].append({"row": 0, **fatal})
-        _record_run(conn, "ingest_payments", result, actor, moment)
+        _insert_run(conn, "ingest_payments", result, actor, moment)
         return result
 
     seen_in_batch: set[str] = set()
@@ -303,7 +326,7 @@ def ingest_payments(
             # Same payment_id twice in one batch: probable double-payment /
             # double-entry. Skip the row, raise a visible exception.
             _raise_duplicate_exception(
-                conn, payment_id, lineno, batch, moment, actor=actor
+                conn, payment_id, lineno, batch, moment, actor=actor, events=events
             )
             continue
         seen_in_batch.add(payment_id)
@@ -333,13 +356,7 @@ def ingest_payments(
             ),
         )
         result["inserted"] += 1
-    conn.commit()
-    _record_run(conn, "ingest_payments", result, actor, moment)
-    _log(actor, "reconciliation.ingest_payments", {
-        "batch": batch, "inserted": result["inserted"],
-        "skipped": result["skipped_idempotent"],
-        "sanitized": result["sanitized"], "errors": len(result["errors"]),
-    })
+    _insert_run(conn, "ingest_payments", result, actor, moment)
     return result
 
 
@@ -351,6 +368,7 @@ def _raise_duplicate_exception(
     moment: datetime,
     *,
     actor: str,
+    events: list[int],
 ) -> int:
     row = conn.execute(
         "SELECT id, amount_cents FROM recon_payments WHERE payment_id = ?",
@@ -377,8 +395,8 @@ def _raise_duplicate_exception(
         ),
         moment=moment,
         actor=actor,
+        events=events,
     )
-    conn.commit()
     return exc_id
 
 
@@ -397,6 +415,7 @@ def _upsert_open_exception(
     suggested_action: str,
     moment: datetime,
     actor: str = "system",
+    events: list[int] | None = None,
 ) -> int:
     """Create an open exception, or return the existing open one (idempotent)."""
     existing = conn.execute(
@@ -428,7 +447,11 @@ def _upsert_open_exception(
         ),
     )
     exc_id = cur.lastrowid
-    _log_exception_event(conn, exc_id, None, "open", actor, "exception raised", moment)
+    if events is None:
+        _log_exception_event(conn, exc_id, None, "open", actor, "exception raised", moment)
+    else:
+        _insert_exception_event(conn, exc_id, None, "open", actor, "exception raised", moment)
+        events.append(exc_id)
     return exc_id
 
 
@@ -742,7 +765,7 @@ def exception_aging(
 # Run log + structured stdout logging
 # ---------------------------------------------------------------------------
 
-def _record_run(
+def _insert_run(
     conn: sqlite3.Connection,
     kind: str,
     stats: Mapping[str, Any],
@@ -758,6 +781,16 @@ def _record_run(
         (kind, json.dumps(serializable, sort_keys=True), actor,
          moment.isoformat(timespec="seconds")),
     )
+
+
+def _record_run(
+    conn: sqlite3.Connection,
+    kind: str,
+    stats: Mapping[str, Any],
+    actor: str,
+    moment: datetime,
+) -> None:
+    _insert_run(conn, kind, stats, actor, moment)
     conn.commit()
 
 

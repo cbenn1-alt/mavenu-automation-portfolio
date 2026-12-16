@@ -768,3 +768,35 @@ def test_exception_transition_and_history_are_atomic(conn, nested):
     if nested:
         conn.rollback()
         assert list(conn.iterdump()) == original
+
+
+@pytest.mark.parametrize("ingest,csv_text,kind,count", [
+    (ingest_invoices, INVOICES_CSV, "ingest_invoices", 8),
+    (ingest_payments, PAYMENTS_CSV, "ingest_payments", 10),
+])
+@pytest.mark.parametrize("nested", [False, True])
+def test_ingest_rows_exceptions_and_run_are_atomic(conn, ingest, csv_text, kind, count, nested):
+    conn.execute(f"""
+        CREATE TEMP TRIGGER test_reject_ingest_run
+        BEFORE INSERT ON recon_runs
+        WHEN NEW.kind = '{kind}'
+        BEGIN
+            SELECT RAISE(ABORT, 'synthetic run audit failure');
+        END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("BEGIN")
+        conn.execute("INSERT INTO recon_runs (kind, stats_json, actor, created_at) VALUES (?, ?, ?, ?)",
+                     ("match", "{}", "caller", NOW.isoformat()))
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic run audit failure"):
+        ingest(conn, csv_text, actor="test", now=NOW)
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+    conn.execute("DROP TRIGGER test_reject_ingest_run")
+    assert ingest(conn, csv_text, actor="test", now=NOW)["inserted"] == count
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
