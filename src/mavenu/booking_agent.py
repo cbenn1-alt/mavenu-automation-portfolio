@@ -147,8 +147,8 @@ def _now_iso(now: Optional[datetime]) -> str:
 
 
 @contextmanager
-def _booking_write(conn: sqlite3.Connection):
-    """Keep booking mutations scoped without committing the caller's work."""
+def _booking_scope(conn: sqlite3.Connection):
+    """Scope a booking snapshot or mutation without committing caller work."""
     conn.execute("SAVEPOINT booking_write")
     try:
         yield
@@ -336,7 +336,7 @@ def start_conversation(
 ) -> dict[str, Any]:
     """Open a conversation; the agent's first turn identifies it as automated."""
     manager = DialogueManager(policy)
-    with _booking_write(conn):
+    with _booking_scope(conn):
         cur = conn.execute(
             """
             INSERT INTO booking_conversations (public_id, state, created_at, updated_at)
@@ -616,18 +616,19 @@ def _turn_payload(public_id: str, result: TurnResult) -> dict[str, Any]:
 
 def get_conversation(conn: sqlite3.Connection, public_id: str) -> dict[str, Any]:
     """Full transcript + slots + state for one conversation."""
-    conversation = _get_conversation(conn, public_id)
-    return {
-        "public_id": conversation["public_id"],
-        "state": conversation["state"],
-        "turn_count": conversation["turn_count"],
-        "handoff_reason": conversation["handoff_reason"],
-        "booking_ref": conversation["booking_ref"],
-        "slots": _filled_slots(conn, conversation["id"]),
-        "turns": _transcript_rows(conn, conversation["id"]),
-        "created_at": conversation["created_at"],
-        "updated_at": conversation["updated_at"],
-    }
+    with _booking_scope(conn):
+        conversation = _get_conversation(conn, public_id)
+        return {
+            "public_id": conversation["public_id"],
+            "state": conversation["state"],
+            "turn_count": conversation["turn_count"],
+            "handoff_reason": conversation["handoff_reason"],
+            "booking_ref": conversation["booking_ref"],
+            "slots": _filled_slots(conn, conversation["id"]),
+            "turns": _transcript_rows(conn, conversation["id"]),
+            "created_at": conversation["created_at"],
+            "updated_at": conversation["updated_at"],
+        }
 
 
 def handoff_queue(conn: sqlite3.Connection, status: str = "open") -> list[dict[str, Any]]:
@@ -707,7 +708,7 @@ def purge_old_conversations(
     from datetime import timedelta
 
     cutoff = (_now_or(now) - timedelta(days=retention_days)).isoformat(timespec="seconds")
-    with _booking_write(conn):
+    with _booking_scope(conn):
         ids = [
             r["id"]
             for r in conn.execute(
