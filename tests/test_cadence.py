@@ -6,6 +6,7 @@ matters, so assertions are equality checks, not ranges. All fixture data
 is synthetic.
 """
 from datetime import datetime, timedelta, timezone
+import json
 import sqlite3
 
 import pytest
@@ -417,3 +418,79 @@ def test_replace_rules_rejects_infinite_step_index(conn):
         ])
     assert "rules[0].step_index" in exc.value.field_errors
     assert list(conn.iterdump()) == before
+
+
+@pytest.mark.parametrize("stop", ["unsubscribed", "accepted"])
+def test_flush_suppresses_queued_steps_after_stop_without_adapter_attempt(conn, stop):
+    estimate = sent_estimate(conn, days_ago=3)
+    assert len(ca.run_cadence(conn, now=T0)["queued"]) == 1
+    assert len(ca.flush_outbox(conn, now=T0)) == 1
+    previous_log = ca.send_log(conn)
+    previous_sent = ca.outbox(conn, status="sent")
+    later = T0 + timedelta(days=20)
+    queued = ca.run_cadence(conn, now=later)["queued"]
+    assert len(queued) == 2
+    if stop == "unsubscribed":
+        es.set_unsubscribed(conn, estimate["public_id"], "reviewer", now=later)
+    else:
+        es.transition_estimate(conn, estimate["public_id"], "accepted", "reviewer", now=later)
+
+    class SpyAdapter:
+        name = "local-spy"
+        calls = 0
+
+        def send(self, recipient_label, subject, body):
+            self.calls += 1
+            return {"status": "synthetic"}
+
+    adapter = SpyAdapter()
+    assert ca.flush_outbox(conn, adapter, now=later) == []
+    assert ca.flush_outbox(conn, adapter, now=later) == []
+    assert adapter.calls == 0
+    assert ca.send_log(conn) == previous_log
+    assert ca.outbox(conn, status="sent") == previous_sent
+    withheld = ca.outbox(conn, status="failed")
+    assert {row["id"] for row in withheld} == {row["outbox_id"] for row in queued}
+    assert all(row["sent_at"] is None for row in withheld)
+    events = [event for event in es.estimate_events(conn, estimate["id"])
+              if event["event_type"] == "estimate.followup_suppressed"]
+    assert len(events) == 2
+    expected_reason = "unsubscribed" if stop == "unsubscribed" else "estimate_not_open"
+    assert {json.loads(event["detail"])["reason"] for event in events} == {expected_reason}
+
+
+def test_flush_rechecks_after_selection_without_suppressing_eligible_neighbor(conn, settings, monkeypatch):
+    from mavenu.db import get_connection
+
+    stopped = sent_estimate(conn, days_ago=3, customer_name="Synthetic stopped")
+    eligible = sent_estimate(conn, days_ago=3, customer_name="Synthetic eligible")
+    assert len(ca.run_cadence(conn, now=T0)["queued"]) == 2
+    read_outbox = ca.outbox
+
+    def select_then_stop(reader, *, status=None, **kwargs):
+        records = read_outbox(reader, status=status, **kwargs)
+        if status == "queued":
+            writer = get_connection(settings.db_path)
+            try:
+                es.set_unsubscribed(writer, stopped["public_id"], "synthetic reviewer", now=T0)
+            finally:
+                writer.close()
+        return records
+
+    monkeypatch.setattr(ca, "outbox", select_then_stop)
+
+    class SpyAdapter:
+        name = "local-spy"
+
+        def __init__(self):
+            self.recipients = []
+
+        def send(self, recipient_label, subject, body):
+            self.recipients.append(recipient_label)
+            return {"status": "stub-logged"}
+
+    adapter = SpyAdapter()
+    assert len(ca.flush_outbox(conn, adapter, now=T0)) == 1
+    assert adapter.recipients == [f"synthetic-customer:{eligible['public_id']}"]
+    assert len(ca.send_log(conn)) == 1
+    assert read_outbox(conn, status="failed")[0]["estimate_id"] == stopped["id"]

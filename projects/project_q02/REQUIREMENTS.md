@@ -130,3 +130,9 @@ The create form converts ordinary decimal dollars to exact integer cents;
 amounts containing a nonzero fractional cent or exceeding the stored cents
 range are rejected before writing. Estimate lists, details, and report totals
 display integer cents exactly, without floating-point dollar conversion.
+
+At flush time the current estimate status and unsubscribe flag are checked
+again. Ineligible queued rows use the existing terminal `failed` storage state
+with a local `estimate.followup_suppressed` audit event. This means no adapter
+was invoked: no delivery was attempted, no send-log row is recorded, and the
+row is not retried. Previously logged attempts are preserved.
