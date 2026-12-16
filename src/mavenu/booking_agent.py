@@ -461,6 +461,9 @@ def _send_turn(conn, public_id, text, now, adapter, policy) -> dict[str, Any]:
             # A known adapter outage also needs a human; don't expose error text.
             slots = []
             detail = "the booking system could not check availability; a human will follow up"
+        if not isinstance(slots, list):
+            slots = []
+            detail = "the booking system returned invalid availability; a human will follow up"
         offer = slots[0] if slots else None
         slot_id = offer.get("slot_id") if isinstance(offer, Mapping) else None
         slot_when = offer.get("when") if isinstance(offer, Mapping) else None
