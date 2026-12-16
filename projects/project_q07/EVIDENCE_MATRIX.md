@@ -81,3 +81,10 @@ If two connections submit the same location, period, and label, only the winner
 stages rows and writes audit records. The other returns the existing batch as
 deduped, without leaving an open write transaction of its own. Non-key database
 errors are not hidden. Explicit label and content-dedupe rules are unchanged.
+
+## Atomic import writes
+
+An import saves its batch, staged and quarantined rows, alerts, and audit
+records together. A late audit failure leaves no partial import and allows
+the same batch label to be retried. A caller-owned transaction stays open
+and continues to control commit or rollback.
