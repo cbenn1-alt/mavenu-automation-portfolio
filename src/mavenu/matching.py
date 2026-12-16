@@ -44,7 +44,9 @@ from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
 from typing import Any, Mapping, Optional
 
 from .db import utcnow_iso
-from .reconcile import _log, _record_run, _upsert_open_exception, cents_to_decimal
+from .reconcile import (
+    _insert_run, _log, _reconciliation_write, _upsert_open_exception, cents_to_decimal,
+)
 
 MATCHER_VERSION = "q05-matcher/1"
 # Component scores are exact hundredths in [0, 1], so 3 significant digits
@@ -200,6 +202,26 @@ def run_match(
     Idempotent: re-running with no new data produces zero new matches and
     an identical open-exception queue.
     """
+    events: list[int] = []
+    with _reconciliation_write(conn):
+        stats, counts = _run_match(conn, config, actor, now, events)
+    _log_raised_exceptions(actor, events)
+    _log(actor, "reconciliation.exceptions_rebuilt", counts)
+    _log(actor, "reconciliation.match_run", {
+        "exact": stats["exact_matches"], "fuzzy": stats["fuzzy_matches"],
+        "review": stats["review_routed"], "exceptions_open": stats["exceptions_open"],
+    })
+    return stats
+
+
+def _log_raised_exceptions(actor, events):
+    for exc_id in events:
+        _log(actor, "reconciliation.exception_transition", {
+            "exception_id": exc_id, "from_state": None, "to_state": "open",
+        })
+
+
+def _run_match(conn, config, actor, now, events):
     config = config or MatchConfig()
     moment = now or datetime.now(timezone.utc)
     if moment.tzinfo is None:
@@ -250,7 +272,6 @@ def run_match(
             "decision": "matched-exact",
             "score": "1.00",
         })
-    conn.commit()
 
     # ---- Pass 2: fuzzy -----------------------------------------------------
     matched_invoice_ids = {
@@ -349,6 +370,7 @@ def run_match(
                 ),
                 moment=moment,
                 actor=actor,
+                events=events,
             )
             stats["review_routed"] += 1
             matched_payments.add(pay["id"])  # reviewed, not silently unmatched
@@ -359,21 +381,16 @@ def run_match(
                 "best_score": str(best["score"]),
                 "threshold": str(config.fuzzy_threshold),
             })
-    conn.commit()
 
     # ---- Rebuild the OPEN exception queue from current match state ---------
-    rebuild_exceptions(conn, moment=moment, actor=actor)
+    counts = _rebuild_exceptions(conn, moment, actor, events)
     exceptions_open = conn.execute(
         "SELECT COUNT(*) AS c FROM recon_exceptions WHERE state = 'open'"
     ).fetchone()["c"]
     stats["exceptions_open"] = exceptions_open
 
-    _record_run(conn, "match", stats, actor, moment)
-    _log(actor, "reconciliation.match_run", {
-        "exact": stats["exact_matches"], "fuzzy": stats["fuzzy_matches"],
-        "review": stats["review_routed"], "exceptions_open": exceptions_open,
-    })
-    return stats
+    _insert_run(conn, "match", stats, actor, moment)
+    return stats, counts
 
 
 def rebuild_exceptions(
@@ -394,6 +411,15 @@ def rebuild_exceptions(
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
 
+    events: list[int] = []
+    with _reconciliation_write(conn):
+        counts = _rebuild_exceptions(conn, moment, actor, events)
+    _log_raised_exceptions(actor, events)
+    _log(actor, "reconciliation.exceptions_rebuilt", counts)
+    return counts
+
+
+def _rebuild_exceptions(conn, moment, actor, events):
     conn.execute(
         "DELETE FROM recon_exceptions "
         "WHERE state = 'open' AND kind NOT IN ('review_candidate', 'duplicate_payment')"
@@ -434,6 +460,7 @@ def rebuild_exceptions(
                     "statement/reminder or confirm the payment was recorded elsewhere."
                 ),
                 moment=moment, actor=actor,
+                events=events,
             )
             counts["unmatched_invoice"] += 1
         elif diff < 0:
@@ -453,6 +480,7 @@ def rebuild_exceptions(
                     "without human authorization."
                 ),
                 moment=moment, actor=actor,
+                events=events,
             )
             counts["partial_payment"] += 1
         elif diff > 0:
@@ -471,6 +499,7 @@ def rebuild_exceptions(
                     "refund it or apply it as a credit — a human decides."
                 ),
                 moment=moment, actor=actor,
+                events=events,
             )
             counts["overpaid_invoice"] += 1
 
@@ -499,9 +528,8 @@ def rebuild_exceptions(
                 "invoice and apply it, or refund if unidentifiable."
             ),
             moment=moment, actor=actor,
+            events=events,
         )
         counts["unmatched_payment"] += 1
 
-    conn.commit()
-    _log(actor, "reconciliation.exceptions_rebuilt", counts)
     return counts
