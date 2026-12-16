@@ -35,7 +35,10 @@ see EVIDENCE_MATRIX.md).
    slots returned by `BookingAdapter.get_availability`; the agent never
    invents times. Empty availability or a declared adapter availability failure hands off (`booking_failed`). No offer is invented.
 10. **Booking confirmation gate**: a `booking_bookings` row is written
-    only after `BookingAdapter.create_booking()` returns a reference.
+    only after `BookingAdapter.create_booking()` returns a nonblank string
+    reference. A missing or invalid reference is not treated as a local
+    confirmation: it hands off, saves no booking, and does not retry.
+    A missing confirmation does not establish what a future provider did.
     Adapter failure preserves the conversation and hands off
     (`booking_failed`); zero bookings without adapter confirmation. The
     adapter receives the ID and display time from the preceding confirmation
