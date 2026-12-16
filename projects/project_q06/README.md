@@ -49,6 +49,7 @@ provenance, and merges can be reversed exactly after later dependent merges are 
 - **Merge gate** (`propose_merge` / `confirm_merge` / `reject_proposal` /
   `reverse_merge`): proposals are created only as `proposed`;
   `confirm_merge` requires a non-blank, non-`"system"` human actor;
+  manual proposals, notes, and audit entries are saved together;
   per-field winning values with provenance (which record each value came
   from and why); full pre-merge row images of winner and loser;
   `reverse_merge` restores both rows exactly. If a later confirmed merge
