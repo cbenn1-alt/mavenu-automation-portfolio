@@ -9606,7 +9606,8 @@ with an optional <code>Idempotency-Key</code> header. See
         key = self._idempotency_key(environ, data)
         conn = self._conn()
         try:
-            csv_text = (data.get("csv") or "").strip()
+            submitted_csv = data.get("csv") or ""
+            csv_text = submitted_csv.strip()
             if csv_text:
                 result = mc_service.ingest_with_idempotency(
                     conn, csv_text, idempotency_key=key, is_csv=True,
@@ -9622,6 +9623,37 @@ with an optional <code>Idempotency-Key</code> header. See
                 )
         finally:
             conn.close()
+        if csv_text and result["body"].get("rejected"):
+            report = result["body"]
+            replay_note = ""
+            line_offset = 0
+            if result["replayed"]:
+                replay_note = (
+                    "<p>Replayed line numbers refer to the original upload after removing "
+                    "leading whitespace, not the current submission.</p>"
+                )
+            else:
+                leading = submitted_csv[:len(submitted_csv) - len(submitted_csv.lstrip())]
+                line_offset = leading.count("\n") + leading.count("\r") - leading.count("\r\n")
+            errors = report["errors"]
+            items = "".join(
+                f"<li>Line {int(error['row']) + line_offset}: "
+                + html.escape("; ".join(
+                    f"{field}: {message}" for field, message in error["fields"].items()
+                )[:300])
+                + "</li>"
+                for error in errors[:10]
+            )
+            remaining = len(errors) - min(len(errors), 10)
+            omitted = f"<p>{remaining} more rejected rows not shown.</p>" if remaining else ""
+            return _html(
+                200, "Q01 — CSV Import Results",
+                f"<p>Accepted {int(report['accepted'])}, duplicates {int(report['duplicates'])}, "
+                f"rejected {int(report['rejected'])}.</p>"
+                f"{replay_note}<h2>Rejected rows</h2><ul>{items}</ul>{omitted}"
+                '<p><a href="/project_q01">Back to import</a> · '
+                '<a href="/project_q01/queue">View recovery queue</a></p>',
+            )
         return 303, [("Location", "/project_q01/queue")], b""
 
     def q01_queue(self):
