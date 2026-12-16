@@ -429,3 +429,51 @@ def test_q02_browser_labels_only_durably_suppressed_rows(app, settings, stop, re
     status, _, body = api(app, "GET", "/api/estimates/outbox")
     assert status == 200
     assert [row["status"] for row in json.loads(body)["outbox"]] == ["failed", "failed"]
+
+
+@pytest.mark.parametrize("operator_view", [False, True])
+def test_q02_outbox_reads_queue_and_attempt_together(app, settings, monkeypatch, operator_view):
+    from mavenu.db import get_connection
+
+    create_sent(app, settings, days_ago=3)
+    reader = app._conn()
+    writer = get_connection(settings.db_path)
+    try:
+        assert reader.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        assert len(cadence.run_cadence(writer, now=T0)["queued"]) == 1
+        original_outbox = cadence.outbox
+        flushed = []
+
+        def interleave(conn, **options):
+            rows = original_outbox(conn, **options)
+            if conn is reader and not flushed:
+                flushed.extend(cadence.flush_outbox(writer, now=T0))
+            return rows
+
+        monkeypatch.setattr(cadence, "outbox", interleave)
+        rows, log, labels, rules = cadence.read_outbox(reader, operator_view=operator_view)
+        assert len(flushed) == 1
+        assert [row["status"] for row in rows] == ["queued"]
+        assert log == [] and labels == {}
+        assert bool(rules) == operator_view
+        assert not reader.in_transaction
+        rows, log, _, _ = cadence.read_outbox(reader, operator_view=operator_view)
+        assert [row["status"] for row in rows] == ["sent"]
+        assert [row["outbox_id"] for row in log] == [rows[0]["id"]]
+    finally:
+        reader.close()
+        writer.close()
+
+
+def test_q02_outbox_reads_preserve_caller_transaction(app, settings):
+    estimate = create_sent(app, settings, days_ago=3)
+    conn = app._conn()
+    try:
+        conn.execute("BEGIN")
+        es.set_unsubscribed(conn, estimate["public_id"], "test", now=T0)
+        assert cadence.read_outbox(conn, operator_view=True)[:3] == ([], [], {})
+        assert conn.in_transaction
+        conn.rollback()
+        assert not es.get_estimate(conn, estimate["public_id"])["unsubscribed"]
+    finally:
+        conn.close()
