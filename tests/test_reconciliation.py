@@ -934,7 +934,7 @@ def test_reconciliation_summary_uses_one_snapshot(conn, settings):
             return getattr(conn, name)
 
         def execute(self, sql, *args):
-            if not self.inserted and "COUNT(*) AS c FROM recon_invoices" in sql:
+            if not self.inserted and "SELECT m.invoice_row_id AS iid" in sql:
                 self.inserted = True
                 assert ingest_invoices(writer, second, now=NOW)["inserted"] == 1
             return conn.execute(sql, *args)
@@ -961,3 +961,27 @@ def test_reconciliation_reports_preserve_caller_transaction(conn):
     assert conn.in_transaction
     conn.rollback()
     assert list(conn.iterdump()) == original
+
+
+def test_reconciliation_sums_supported_rows_beyond_sqlite_integer_range(conn):
+    amount = "999999999999999.99"
+    invoice_csv = (
+        "invoice_id,customer,amount,issued_date,due_date\n"
+        f"I-LARGE,Fixture,{amount},2026-10-01,2026-10-23\n"
+    )
+    payment_csv = "payment_id,invoice_ref,customer,amount,paid_date,note\n" + "".join(
+        f"P-{index},I-LARGE,Fixture,{amount},2026-10-23,\n" for index in range(100)
+    )
+    assert ingest_invoices(conn, invoice_csv, now=NOW)["inserted"] == 1
+    assert ingest_payments(conn, payment_csv, now=NOW)["inserted"] == 100
+    assert run_match(conn, now=NOW)["exact_matches"] == 100
+
+    summary = reconciliation_summary(conn)
+    single = 99_999_999_999_999_999
+    assert summary["matched_payments_cents"] == summary["total_paid_cents"] == 100 * single
+    assert summary["overpaid_cents"] == 99 * single
+    assert summary["outstanding_cents"] == summary["unmatched_payments_cents"] == 0
+    assert summary["outstanding_cents"] - summary["overpaid_cents"] == (
+        summary["total_invoiced_cents"] - summary["matched_payments_cents"]
+    )
+    assert sum(b["outstanding_cents"] for b in aging_report(conn, now=NOW)["buckets"].values()) == 0
