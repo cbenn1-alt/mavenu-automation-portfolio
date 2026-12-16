@@ -40,13 +40,17 @@ import sqlite3
 import sys
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Context, Decimal, ROUND_HALF_EVEN, localcontext
 from typing import Any, Mapping, Optional
 
 from .db import utcnow_iso
 from .reconcile import _log, _record_run, _upsert_open_exception, cents_to_decimal
 
 MATCHER_VERSION = "q05-matcher/1"
+# Component scores are exact hundredths in [0, 1], so 3 significant digits
+# suffice for all sums, including 1.00. Do not inherit caller traps or precision.
+_SCORE_CONTEXT = Context(prec=3, rounding=ROUND_HALF_EVEN, Emin=-2, Emax=0,
+                         capitals=1, clamp=0, flags=[], traps=[])
 
 
 @dataclass(frozen=True)
@@ -118,7 +122,8 @@ def score_candidate(
         id_score = Decimal("0.00")
         id_reason = "no reference overlap with invoice id"
 
-    total = (amount_score + date_score + id_score).quantize(Decimal("0.01"))
+    with localcontext(_SCORE_CONTEXT):
+        total = (amount_score + date_score + id_score).quantize(Decimal("0.01"))
     return {
         "amount_score": str(amount_score),
         "date_score": str(date_score),

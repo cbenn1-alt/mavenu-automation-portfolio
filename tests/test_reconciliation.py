@@ -718,3 +718,21 @@ def test_cent_conversions_do_not_inherit_caller_precision():
         assert cents_to_decimal(-9223372036854775808) == Decimal("-92233720368547758.08")
         assert cents_to_decimal(0) == Decimal("0.00")
         assert not any(caller.flags.values())
+
+
+def test_candidate_score_does_not_inherit_caller_decimal_context():
+    from decimal import Rounded, localcontext
+
+    kwargs = dict(
+        payment_amount_cents=125000, payment_date=NOW.date(), payment_note="INV1",
+        invoice_amount_cents=125000, invoice_due_date=NOW.date(), invoice_id="INV1",
+        config=MatchConfig(),
+    )
+    expected = score_candidate(**kwargs)
+    assert expected["total"] == "1.00"
+    with localcontext() as caller:
+        caller.prec = 1
+        caller.traps[Rounded] = True
+        caller.clear_flags()
+        assert score_candidate(**kwargs) == expected
+        assert not any(caller.flags.values())
