@@ -7,7 +7,7 @@
 | ID | Requirement | Status |
 |---|---|---|
 | R1 | Ingest an invoice CSV (`invoice_id,customer,amount,issued_date,due_date`) and a payment CSV (`payment_id,invoice_ref,customer,amount,paid_date,note`) | Implemented, Tested |
-| R2 | Schema validation with **row-level error reporting**: a bad row (including surplus cells) is recorded with its 1-based row number and reason; it never aborts the batch. Blank or duplicate column names reject the file before ingest | Implemented, Tested |
+| R2 | Schema validation with **row-level error reporting**: a bad row (including surplus cells) is recorded with its 1-based row number and reason; it never aborts the batch. Blank or duplicate column names reject the file before ingest; parser-detected malformed CSV framing rejects the entire file | Implemented, Tested |
 | R3 | Sanitize CSV-formula cells on ingest (cells starting `=`, `+`, `-`, `@` neutralized with a leading `'`) and document the control | Implemented, Tested |
 | R4 | Idempotent ingest: re-ingesting the same CSV inserts zero new rows (natural keys `invoice_id` / `payment_id`); accepted rows, duplicate exceptions, and the run record commit together | Implemented, Tested |
 | R5 | Exact matching pass: match on a unique normalized invoice ID, with **every match explained**; ambiguous IDs go to human review | Implemented, Tested |
