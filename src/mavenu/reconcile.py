@@ -671,14 +671,13 @@ def _invoice_coverage(conn: sqlite3.Connection) -> dict[int, dict]:
         }
     for r in conn.execute(
         """
-        SELECT m.invoice_row_id AS iid, SUM(p.amount_cents) AS paid
+        SELECT m.invoice_row_id AS iid, p.amount_cents AS paid
         FROM recon_matches m
         JOIN recon_payments p ON p.id = m.payment_row_id
-        GROUP BY m.invoice_row_id
         """
-    ).fetchall():
+    ):
         if r["iid"] in coverage:
-            coverage[r["iid"]]["paid_cents"] = int(r["paid"])
+            coverage[r["iid"]]["paid_cents"] += r["paid"]
     return coverage
 
 
@@ -695,19 +694,22 @@ def reconciliation_summary(conn: sqlite3.Connection) -> dict:
 
 
 def _reconciliation_summary(conn: sqlite3.Connection) -> dict:
-    total_invoiced = conn.execute(
-        "SELECT COALESCE(SUM(amount_cents), 0) AS t FROM recon_invoices"
-    ).fetchone()["t"]
-    total_paid = conn.execute(
-        "SELECT COALESCE(SUM(amount_cents), 0) AS t FROM recon_payments"
-    ).fetchone()["t"]
-    invoice_count = conn.execute("SELECT COUNT(*) AS c FROM recon_invoices").fetchone()["c"]
-    payment_count = conn.execute("SELECT COUNT(*) AS c FROM recon_payments").fetchone()["c"]
-    matched_payments = conn.execute(
-        "SELECT COALESCE(SUM(p.amount_cents), 0) AS t "
-        "FROM recon_payments p WHERE EXISTS "
-        "(SELECT 1 FROM recon_matches m WHERE m.payment_row_id = p.id)"
-    ).fetchone()["t"]
+    coverage = _invoice_coverage(conn)
+    invoice_count = len(coverage)
+    total_invoiced = sum(row["amount_cents"] for row in coverage.values())
+    total_paid = matched_payments = payment_count = 0
+    # SQLite integers bound individual amounts, not aggregates. Accumulate
+    # exact cents in Python instead of introducing floats or overflowing SUM.
+    for row in conn.execute("""
+        SELECT p.amount_cents, EXISTS (
+            SELECT 1 FROM recon_matches m WHERE m.payment_row_id = p.id
+        ) AS matched
+        FROM recon_payments p
+    """):
+        payment_count += 1
+        total_paid += row["amount_cents"]
+        if row["matched"]:
+            matched_payments += row["amount_cents"]
     unmatched_payments = int(total_paid) - int(matched_payments)
     matched_invoices = conn.execute(
         "SELECT COUNT(DISTINCT invoice_row_id) AS c FROM recon_matches"
@@ -715,7 +717,7 @@ def _reconciliation_summary(conn: sqlite3.Connection) -> dict:
 
     outstanding = 0
     overpaid = 0
-    for cov in _invoice_coverage(conn).values():
+    for cov in coverage.values():
         diff = cov["paid_cents"] - cov["amount_cents"]
         if diff < 0:
             outstanding += -diff
