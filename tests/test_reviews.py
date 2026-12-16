@@ -470,3 +470,67 @@ def test_migration_011_down_step_rolls_back_for_real(tmp_path):
             conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_ingest_late_audit_failure_keeps_full_replay_safe(conn, nested):
+    existing = ingest_event(conn, _event("existing"), now=T0)
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_review_audit BEFORE INSERT ON review_events
+        WHEN NEW.event_type = 'routed'
+        BEGIN SELECT RAISE(ABORT, 'synthetic routed audit failure'); END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("UPDATE reviews SET title = 'caller-owned' WHERE id = ?",
+                     (existing["review_id"],))
+    before = list(conn.iterdump())
+    event = _event("atomic-ingest", stars=1, body="Poor service.")
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic routed audit failure"):
+        ingest_event(conn, event, now=T0)
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+    conn.execute("DROP TRIGGER fail_review_audit")
+    added = ingest_event(conn, event, now=T0)
+    assert added["queue"] is not None
+    replay = ingest_event(conn, event, now=T0)
+    assert replay["duplicate"] and replay["review_id"] == added["review_id"]
+    assert conn.execute(
+        "SELECT COUNT(*) FROM review_events WHERE review_id = ? AND event_type = 'routed'",
+        (added["review_id"],),
+    ).fetchone()[0] == 1
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_draft_decision_and_audit_commit_together(conn, nested):
+    review = ingest_event(conn, _event("atomic-draft"), now=T0)
+    draft = generate_draft(conn, review["review_id"])
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_draft_decision BEFORE INSERT ON review_events
+        WHEN NEW.event_type = 'draft_decided'
+        BEGIN SELECT RAISE(ABORT, 'synthetic draft audit failure'); END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("UPDATE reviews SET title = 'caller-owned' WHERE id = ?",
+                     (review["review_id"],))
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic draft audit failure"):
+        decide_draft(conn, draft["draft_id"], approve=True, approver="reviewer")
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+    conn.execute("DROP TRIGGER fail_draft_decision")
+    result = decide_draft(conn, draft["draft_id"], approve=True, approver="reviewer")
+    assert result == {"draft_id": draft["draft_id"], "status": "approved"}
+    assert conn.execute(
+        "SELECT actor FROM review_events WHERE review_id = ? AND event_type = 'draft_decided'",
+        (review["review_id"],),
+    ).fetchone()[0] == "reviewer"
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original

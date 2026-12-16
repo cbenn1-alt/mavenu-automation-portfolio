@@ -52,3 +52,5 @@ jobs:
         run: python -m pytest -q tests/test_booking_agent.py tests/test_booking_agent_api.py
       - name: Run synthetic dispatch service and WSGI tests
         run: python -m pytest -q tests/test_dispatch.py tests/test_dispatch_api.py
+      - name: Run synthetic review intake service and WSGI tests
+        run: python -m pytest -q tests/test_reviews.py tests/test_reviews_api.py
