@@ -161,6 +161,7 @@ def test_attribution_reconciles_to_source_rows(conn, hand_fixture):
           ON h.customer_id = j.customer_id AND h.run_name = 'fixture-1'
         WHERE h.group_name = 'control'
           AND j.job_date >= ? AND j.job_date <= ?
+          AND j.booking_source = 'organic'
         """,
         (WINDOW_START, WINDOW_END),
     ).fetchone()
@@ -233,3 +234,27 @@ def test_holdout_split_validates_inputs(conn):
         attr.split_holdout(conn, "x", [1], holdout_pct=0.0)
     with pytest.raises(ValueError):
         attr.split_holdout(conn, "   ", [1])
+
+
+def test_control_return_counts_organic_bookings_only(conn):
+    organic = _customer(conn, "Organic fixture")
+    reactivation = _customer(conn, "Non-organic fixture")
+    both = _customer(conn, "Mixed fixture")
+    _assign(conn, "organic-controls", {
+        customer["id"]: "control" for customer in (organic, reactivation, both)
+    })
+    _job(conn, organic["id"], "2026-10-02T00:00:00+00:00", ref="SYNTH-A")
+    _job(conn, reactivation["id"], "2026-10-02T00:00:00+00:00",
+         source="reactivation", ref="SYNTH-B")
+    _job(conn, reactivation["id"], "2026-11-02T00:00:00+00:00", ref="SYNTH-C")
+    _job(conn, both["id"], "2026-10-02T00:00:00+00:00",
+         source="reactivation", ref="SYNTH-D")
+    _job(conn, both["id"], "2026-10-03T00:00:00+00:00", ref="SYNTH-E")
+    _job(conn, both["id"], "2026-10-04T00:00:00+00:00", ref="SYNTH-F")
+    report = attr.attribution_report(
+        conn, "organic-controls", window_start=WINDOW_START, window_end=WINDOW_END,
+    )
+    assert report["control"]["total"] == 3
+    assert report["control"]["returned"] == 2
+    assert report["control"]["return_rate"] == 0.6667
+    assert "SYNTHETIC" in report["label"]
