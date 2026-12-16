@@ -74,3 +74,10 @@ existing schema-drift handling.
 Unterminated quotes in a header or data row reject the whole upload before
 any KPI writes. Quoted commas and multiline fields still parse, and unknown
 columns use the same validated rows for their quarantine samples.
+
+## Overlapping uploads
+
+If two connections submit the same location, period, and label, only the winner
+stages rows and writes audit records. The other returns the existing batch as
+deduped, without leaving an open write transaction of its own. Non-key database
+errors are not hidden. Explicit label and content-dedupe rules are unchanged.

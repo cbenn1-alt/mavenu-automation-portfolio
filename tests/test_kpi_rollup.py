@@ -630,3 +630,44 @@ def test_missing_header_does_not_create_ingest_before_raising(seeded):
         kp.ingest_csv(seeded, "north", PERIOD, "")
     assert list(seeded.iterdump()) == before
     assert not seeded.in_transaction
+
+
+def test_overlapping_same_label_ingest_returns_deduped(seeded):
+    from mavenu.db import get_connection
+    db_path = seeded.execute("PRAGMA database_list").fetchone()["file"]
+    other = get_connection(db_path)
+    winning = []
+
+    def clock_with_overlapping_upload():
+        if not winning:
+            winning.append(kp.ingest_csv(other, "north", PERIOD, NORTH_CSV, label="same"))
+        return "2026-09-11T16:00:00Z"
+
+    try:
+        result = kp.ingest_csv(
+            seeded, "north", PERIOD, NORTH_CSV, label="same",
+            clock=clock_with_overlapping_upload,
+        )
+        assert not seeded.in_transaction
+        assert not winning[0]["deduped"]
+        assert result["deduped"] and result["ingest_id"] == winning[0]["ingest_id"]
+        assert seeded.execute("SELECT count(*) FROM kpi_ingests").fetchone()[0] == 1
+        assert seeded.execute("SELECT count(*) FROM kpi_staging").fetchone()[0] == 3
+        assert seeded.execute(
+            "SELECT count(*) FROM kpi_events WHERE event_type = 'ingest.completed'"
+        ).fetchone()[0] == 1
+    finally:
+        other.close()
+
+
+def test_ingest_only_ignores_the_batch_key_conflict(seeded):
+    import sqlite3
+
+    seeded.execute(
+        """CREATE TEMP TRIGGER reject_fixture_ingest BEFORE INSERT ON kpi_ingests
+           BEGIN SELECT RAISE(ABORT, 'synthetic insert constraint'); END"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic insert constraint"):
+        kp.ingest_csv(seeded, "north", PERIOD, NORTH_CSV, label="not-a-replay")
+    assert seeded.execute("SELECT count(*) FROM kpi_ingests").fetchone()[0] == 0
+    assert not seeded.in_transaction
