@@ -68,3 +68,12 @@ scope. A late audit failure leaves no partial entity or audit, without committin
 caller-owned work. Natural-key replay returns the existing identity and creates
 no duplicate record or event; the key-specific insert avoids a standalone
 read-before-insert race. A stale caller-owned snapshot can still require retry.
+
+### Policy result completeness
+
+Before persisting a plan, the service rejects unknown or missing job IDs,
+duplicate dispositions (including a job both assigned and infeasible), and
+assignments whose duration differs from the input, or infeasible jobs with
+missing or unknown diagnostic codes. These checks complement
+the existing constraint verifier. Synthetic alternative-policy tests verify
+that rejected results do not replace the prior run or create audit events.
