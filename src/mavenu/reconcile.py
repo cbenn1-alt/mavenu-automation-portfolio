@@ -148,6 +148,17 @@ def _validate_header(fieldnames: list[str] | None, expected: tuple[str, ...]) ->
     return None
 
 
+def _record_malformed_csv(conn, kind, actor, moment, exc):
+    result = {
+        "kind": kind, "inserted": 0, "skipped_idempotent": 0, "sanitized": 0,
+        "errors": [{"row": 0, "fatal": f"Malformed CSV: {exc}."}],
+        "batch": _batch_label(moment),
+    }
+    with _reconciliation_write(conn):
+        _insert_run(conn, kind, result, actor, moment)
+    return result
+
+
 def ingest_invoices(
     conn: sqlite3.Connection,
     csv_text: str,
@@ -162,8 +173,12 @@ def ingest_invoices(
     invoice_id already present is an idempotent skip. Inserted rows are
     recorded in recon_runs.
     """
-    with _reconciliation_write(conn):
-        result = _ingest_invoices(conn, csv_text, actor, now)
+    moment = _now_or(now)
+    try:
+        with _reconciliation_write(conn):
+            result = _ingest_invoices(conn, csv_text, actor, moment)
+    except csv.Error as exc:
+        return _record_malformed_csv(conn, "ingest_invoices", actor, moment, exc)
     if not any(error["row"] == 0 for error in result["errors"]):
         _log(actor, "reconciliation.ingest_invoices", {
             "batch": result["batch"], "inserted": result["inserted"],
@@ -184,7 +199,7 @@ def _ingest_invoices(conn, csv_text, actor, now):
         "errors": [],
         "batch": batch,
     }
-    reader = csv.DictReader(io.StringIO(csv_text or ""))
+    reader = csv.DictReader(io.StringIO(csv_text or "", newline=""), strict=True)
     fatal = _validate_header(reader.fieldnames, INVOICE_COLUMNS)
     if fatal:
         result["errors"].append({"row": 0, **fatal})
@@ -271,8 +286,12 @@ def ingest_payments(
     matches).
     """
     events: list[int] = []
-    with _reconciliation_write(conn):
-        result = _ingest_payments(conn, csv_text, actor, now, events)
+    moment = _now_or(now)
+    try:
+        with _reconciliation_write(conn):
+            result = _ingest_payments(conn, csv_text, actor, moment, events)
+    except csv.Error as exc:
+        return _record_malformed_csv(conn, "ingest_payments", actor, moment, exc)
     for exc_id in events:
         _log(actor, "reconciliation.exception_transition", {
             "exception_id": exc_id, "from_state": None, "to_state": "open",
@@ -297,7 +316,7 @@ def _ingest_payments(conn, csv_text, actor, now, events):
         "errors": [],
         "batch": batch,
     }
-    reader = csv.DictReader(io.StringIO(csv_text or ""))
+    reader = csv.DictReader(io.StringIO(csv_text or "", newline=""), strict=True)
     fatal = _validate_header(reader.fieldnames, PAYMENT_COLUMNS)
     if fatal:
         result["errors"].append({"row": 0, **fatal})

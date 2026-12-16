@@ -893,3 +893,27 @@ def test_reconciliation_csv_preserves_column_mapping(conn, ingest, header, row, 
     assert "surplus" in malformed_then_valid["errors"][0]["columns"].lower()
     record = conn.execute(f"SELECT amount_cents, source_row FROM {table}").fetchone()
     assert tuple(record) == (1000, 2)
+
+
+@pytest.mark.parametrize("ingest,header,row,table", [
+    (ingest_invoices, "invoice_id,customer,amount,issued_date,due_date", "I-1,Fixture,10.00,2026-10-01,2026-10-23", "recon_invoices"),
+    (ingest_payments, "payment_id,invoice_ref,customer,amount,paid_date,note", "P-1,I-1,Fixture,10.00,2026-10-23,", "recon_payments"),
+])
+def test_reconciliation_csv_unclosed_quote_aborts_batch(conn, ingest, header, row, table):
+    body = f'{header}\n{row}\n"unclosed field\n'
+    result = ingest(conn, body, now=NOW)
+    assert result["inserted"] == 0
+    assert result["errors"][0]["row"] == 0
+    assert "malformed csv" in result["errors"][0]["fatal"].lower()
+    assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    runs = conn.execute("SELECT kind, actor FROM recon_runs").fetchall()
+    assert [tuple(run) for run in runs] == [(result["kind"], "system")]
+    assert not conn.in_transaction
+    assert ingest(conn, f"{header}\n{row}\n", now=NOW)["inserted"] == 1
+
+
+def test_reconciliation_csv_preserves_quoted_multiline_notes(conn):
+    csv = ('payment_id,invoice_ref,customer,amount,paid_date,note\r\n'
+           'P-1,I-1,Fixture,10.00,2026-10-23,"first, line\r\nsecond line"\r\n')
+    assert ingest_payments(conn, csv, now=NOW)["inserted"] == 1
+    assert conn.execute("SELECT note FROM recon_payments").fetchone()[0] == "first, line\r\nsecond line"
