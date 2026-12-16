@@ -605,6 +605,28 @@ def compute_rollup(
     return result
 
 
+def compute_period_kpis(
+    conn: sqlite3.Connection, period: str, actor: str = "system",
+    clock: Callable[[], str] = utcnow_iso,
+) -> dict[str, dict[str, Optional[str]]]:
+    """Refresh all location values and the portfolio rollup as one operation."""
+    period = _reporting_period(period)
+    conn.execute("SAVEPOINT kpi_period_refresh")
+    try:
+        values = {
+            location["code"]: _compute_scope(conn, period, location["id"], actor, clock)
+            for location in list_locations(conn)
+        }
+        values["__rollup__"] = _compute_scope(conn, period, None, actor, clock)
+        conn.execute("RELEASE SAVEPOINT kpi_period_refresh")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT kpi_period_refresh")
+            conn.execute("RELEASE SAVEPOINT kpi_period_refresh")
+        raise
+    return values
+
+
 def _compute_scope(
     conn: sqlite3.Connection, period: str, location_id: Optional[int],
     actor: str, clock: Callable[[], str],

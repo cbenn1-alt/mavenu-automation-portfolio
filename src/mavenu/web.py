@@ -4185,10 +4185,7 @@ is_callback, tech_days</code>. The map is configured per location — never assu
         conn = self._conn()
         try:
             try:
-                for loc in kpi_service.list_locations(conn):
-                    kpi_service.compute_location_kpis(
-                        conn, loc["code"], period, actor="web-form")
-                kpi_service.compute_rollup(conn, period, actor="web-form")
+                kpi_service.compute_period_kpis(conn, period, actor="web-form")
             except (ValueError, kpi_service.KpiPipelineError,
                     kpi_definitions.KpiError) as exc:
                 return _html(422, "Q07 — KPI Rollup",
@@ -4365,13 +4362,9 @@ and the period is recomputed — every change is logged here with a reason.</p>
         conn = self._conn()
         try:
             try:
-                out: dict = {}
-                for loc in kpi_service.list_locations(conn):
-                    out[loc["code"]] = kpi_service.compute_location_kpis(
-                        conn, loc["code"], period,
-                        actor=str(data.get("actor") or "api"))
-                out["__rollup__"] = kpi_service.compute_rollup(
-                    conn, period, actor=str(data.get("actor") or "api"))
+                out = kpi_service.compute_period_kpis(
+                    conn, period, actor=str(data.get("actor") or "api"),
+                )
             except (ValueError, kpi_service.KpiPipelineError,
                     kpi_definitions.KpiError) as exc:
                 return self._q07_error(exc)
