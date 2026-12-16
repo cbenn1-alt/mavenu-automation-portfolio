@@ -9257,7 +9257,7 @@ ${self.settings.finance_threshold_cents / 100:,.0f}). Approvals stalled past the
 <input type="hidden" name="idempotency_key" value="{key}">
 <label>Request type <select name="request_type">{type_options}</select></label>
 <label>Title <input name="title" value="{values.get("title","")}" required></label>
-<label>Amount (dollars) <input name="amount" value="{values.get("amount","")}"
+<label>Amount (dollars) <input name="amount" value="{html.escape(values.get("amount",""))}"
 placeholder="e.g. 2500 — required for purchase/travel/vendor/budget"></label>
 <label>Cost center <input name="cost_center" value="{values.get("cost_center","")}"
 placeholder="OPS410" required></label>
@@ -9911,7 +9911,7 @@ High-urgency pending: <strong>{s['high_urgency_pending']}</strong></p></div>
         rows = "".join(
             f"<tr><td><a href=\"/project_q02/estimates/{e['public_id']}\">{e['public_id']}</a></td>"
             f"<td>{e['customer_name']}</td><td>{e['service_type']}</td>"
-            f"<td>{e['estimator']}</td><td>${e['amount_cents']/100:,.2f}</td>"
+            f"<td>{e['estimator']}</td><td>{estimate_service.format_amount(e['amount_cents'])}</td>"
             f"<td><span class='state'>{e['state']}</span></td></tr>"
             for e in recent
         ) or '<tr><td colspan="6"><em>No estimates yet.</em></td></tr>'
@@ -9954,10 +9954,15 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
             "estimator": data.get("estimator", ""),
             "notes": data.get("notes", ""),
         }
-        try:
-            payload["amount_cents"] = int(round(float(data.get("amount", "0") or "0") * 100))
-        except ValueError:
-            payload["amount_cents"] = data.get("amount", "")
+        amount = (data.get("amount") or "").strip()
+        match = re.fullmatch(r"([+-]?)([0-9]*)(?:\.([0-9]*))?", amount)
+        if not match or not (match[2] or match[3]) or (match[3] or "")[2:].strip("0"):
+            raise ValidationError({"amount_cents": "Enter a dollar amount in whole cents."})
+        dollars = (match[2] or "0").lstrip("0") or "0"
+        if len(dollars) > len(str(estimate_service.MAX_AMOUNT_CENTS // 100)):
+            raise ValidationError({"amount_cents": "Dollar amount is out of range."})
+        cents = int(dollars) * 100 + int((match[3] or "").ljust(2, "0")[:2])
+        payload["amount_cents"] = -cents if match[1] == "-" else cents
         conn = self._conn()
         try:
             result = estimate_service.create_with_idempotency(
@@ -10025,7 +10030,7 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
         )
         body = f"""
 <p><span class="state">{estimate['state']}</span>
- amount <strong>${estimate['amount_cents']/100:,.2f}</strong></p>
+ amount <strong>{estimate_service.format_amount(estimate['amount_cents'])}</strong></p>
 <div class="card"><h2>Estimate record</h2><table>{rows}</table></div>
 <div class="card"><h2>Lifecycle transition</h2>{trans_form}</div>
 <div class="card"><h2>Opt-out</h2>{unsub}</div>
@@ -10130,21 +10135,21 @@ writes a send-log row and delivers nothing.</p>
             conn.close()
         age_rows = "".join(
             f"<tr><td>{b['bucket']} days</td><td>{b['count']}</td>"
-            f"<td>${b['amount_cents']/100:,.2f}</td></tr>"
+            f"<td>{estimate_service.format_amount(b['amount_cents'])}</td></tr>"
             for b in aging["buckets"]
         )
         svc_rows = "".join(
             f"<tr><td>{s['segment']}</td><td>{s['sent']}</td><td>{s['accepted']}</td>"
             f"<td>{s['declined']}</td><td>{s['expired']}</td>"
             f"<td>{'—' if s['win_rate'] is None else f'{s['win_rate']:.1%}'}</td>"
-            f"<td>${s['amount_won_cents']/100:,.2f}</td></tr>"
+            f"<td>{estimate_service.format_amount(s['amount_won_cents'])}</td></tr>"
             for s in wl["by_service_type"]
         ) or '<tr><td colspan="7"><em>No data yet.</em></td></tr>'
         est_rows = "".join(
             f"<tr><td>{s['segment']}</td><td>{s['sent']}</td><td>{s['accepted']}</td>"
             f"<td>{s['declined']}</td><td>{s['expired']}</td>"
             f"<td>{'—' if s['win_rate'] is None else f'{s['win_rate']:.1%}'}</td>"
-            f"<td>${s['amount_won_cents']/100:,.2f}</td></tr>"
+            f"<td>{estimate_service.format_amount(s['amount_won_cents'])}</td></tr>"
             for s in wl["by_estimator"]
         ) or '<tr><td colspan="7"><em>No data yet.</em></td></tr>'
         dr_rows = "".join(
@@ -10162,7 +10167,7 @@ writes a send-log row and delivers nothing.</p>
         body = f"""
 <p>Computed from the database as of <code>{aging['as_of']}</code>.
 Open estimates: <strong>{aging['open_count']}</strong>
-(${aging['open_amount_cents']/100:,.2f} at stake).</p>
+({estimate_service.format_amount(aging['open_amount_cents'])} at stake).</p>
 <div class="card"><h2>Aging — open estimates by days since sent</h2>
 <table><tr><th>Bucket</th><th>Count</th><th>Value</th></tr>{age_rows}</table></div>
 <div class="card"><h2>Win / loss by service type</h2>

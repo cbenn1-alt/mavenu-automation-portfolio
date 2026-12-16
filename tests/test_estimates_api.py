@@ -298,3 +298,55 @@ def test_api_estimate_accepts_exact_integer_string_at_storage_limit(app):
     assert json.loads(body)["amount_cents"] == cents
     assert es.format_amount(cents) == "$92,233,720,368,547,758.07"
     assert es.format_amount(1) == "$0.01"
+
+
+def test_q02_browser_money_preserves_largest_cent_in_detail_list_and_aging(app):
+    form = urlencode({
+        "customer_name": "Exact Synthetic Customer", "service": "hvac",
+        "estimator": "Theo", "amount": "92233720368547758.07",
+    })
+    status, headers, _ = wsgi_call(
+        app, "POST", "/project_q02/estimates", body=form.encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 303
+    detail_path = headers["Location"]
+    status, _, body = wsgi_call(app, "GET", detail_path)
+    assert status == 200 and b"$92,233,720,368,547,758.07" in body
+    status, _, body = wsgi_call(app, "GET", "/project_q02")
+    assert status == 200 and b"$92,233,720,368,547,758.07" in body
+    pid = detail_path.rsplit("/", 1)[1]
+    conn = app._conn()
+    try:
+        assert es.get_estimate(conn, pid)["amount_cents"] == 2**63 - 1
+        es.transition_estimate(conn, pid, "sent", "test", now=T0)
+    finally:
+        conn.close()
+    status, _, body = wsgi_call(app, "GET", "/project_q02/reports")
+    assert status == 200 and body.count(b"$92,233,720,368,547,758.07") >= 2
+    conn = app._conn()
+    try:
+        es.transition_estimate(conn, pid, "accepted", "test", now=T0)
+    finally:
+        conn.close()
+    status, _, body = wsgi_call(app, "GET", "/project_q02/reports")
+    assert status == 200 and body.count(b"$92,233,720,368,547,758.07") >= 2
+
+
+def test_q02_browser_rejects_subcent_and_out_of_range_without_writes(app):
+    for amount in ("19.995", "92233720368547758.08", "9" * 80):
+        form = urlencode({
+            "customer_name": "Invalid Synthetic Customer", "service": "hvac",
+            "estimator": "Theo", "amount": amount, "idempotency_key": "bad-exact-amount",
+        })
+        status, _, body = wsgi_call(
+            app, "POST", "/project_q02/estimates", body=form.encode(),
+            content_type="application/x-www-form-urlencoded",
+        )
+        assert status == 422 and b"amount_cents" in body
+    conn = app._conn()
+    try:
+        assert es.list_estimates(conn) == []
+        assert conn.execute("SELECT COUNT(*) FROM estimate_idempotency_keys").fetchone()[0] == 0
+    finally:
+        conn.close()
