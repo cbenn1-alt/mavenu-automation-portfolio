@@ -1023,3 +1023,42 @@ def test_confirm_merge_rolls_back_if_audit_event_fails(
     if outer_transaction:
         conn.rollback()
         assert list(conn.iterdump()) == before_outer
+
+
+@pytest.mark.parametrize("outer_transaction", [False, True])
+@pytest.mark.parametrize("action,event,state", [
+    (er.reject_proposal, "merge.rejected", "rejected"),
+    (er.reverse_merge, "merge.reversed", "reversed"),
+])
+def test_manual_decision_rolls_back_if_audit_event_fails(
+    er_conn, monkeypatch, action, event, state, outer_transaction,
+):
+    conn, ids, _ = er_conn
+    proposal_id = _proposal_for_pair(conn, *dup_pairs(ids)[0])["id"]
+    if state == "reversed":
+        er.confirm_merge(conn, proposal_id, actor="reviewer")
+    before_outer = list(conn.iterdump())
+    if outer_transaction:
+        conn.execute(
+            "UPDATE er_contacts SET raw_notes = 'caller note' WHERE id = ?", (ids["a"][-1],)
+        )
+    before = list(conn.iterdump())
+    write_event = er._record_event
+
+    def fail_audit(connection, kind, key, event_type, *args, **kwargs):
+        if event_type == event:
+            raise RuntimeError("synthetic decision audit failure")
+        return write_event(connection, kind, key, event_type, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(er, "_record_event", fail_audit)
+        with pytest.raises(RuntimeError, match="synthetic decision audit failure"):
+            action(conn, proposal_id, actor="reviewer")
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is outer_transaction
+    action(conn, proposal_id, actor="reviewer")
+    assert er.get_proposal(conn, proposal_id)["state"] == state
+    assert conn.in_transaction is outer_transaction
+    if outer_transaction:
+        conn.rollback()
+        assert list(conn.iterdump()) == before_outer
