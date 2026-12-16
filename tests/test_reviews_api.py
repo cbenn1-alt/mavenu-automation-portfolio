@@ -231,3 +231,43 @@ def test_page_queue_resolve_redirects(app):
         content_type="application/x-www-form-urlencoded")
     assert status == 303
     assert headers["Location"] == "/project_q08/queues"
+
+
+def test_page_ingest_lists_physical_line_and_safe_cause(app):
+    from urllib.parse import urlencode
+
+    csv_text = (
+        'external_id,title,body,reviewed_at\r\n'
+        'first,Title,"first\r\nsecond",2026-10-23T10:00:00Z\r\n'
+        f'bad,{"x" * 201},PRIVATE-ROW-MARKER,2026-10-23T10:00:00Z\r\n'
+        'last,Title,Valid next row,2026-10-23T10:00:00Z\r\n'
+    )
+    status, _, out = wsgi_call(
+        app, "POST", "/project_q08/ingest",
+        body=urlencode({"csv": csv_text}).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 200
+    assert b"Ingested 2, duplicates 0, skipped 1." in out
+    assert b"Line 4: title: Title must be &lt;= 200 chars." in out
+    assert b"PRIVATE-ROW-MARKER" not in out
+
+
+def test_page_ingest_limits_skipped_row_details(app):
+    from urllib.parse import urlencode
+
+    csv_text = "external_id,body,reviewed_at\n" + "".join(
+        f"bad-{number},private,2026-10-23T10:00:00Z,surplus\n"
+        for number in range(12)
+    )
+    status, _, out = wsgi_call(
+        app, "POST", "/project_q08/ingest",
+        body=urlencode({"csv": csv_text}).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 200
+    assert b"Ingested 0, duplicates 0, skipped 12." in out
+    assert b"Line 2: Row width does not match headers." in out
+    assert b"Line 11: Row width does not match headers." in out
+    assert b"Line 12:" not in out
+    assert b"2 more skipped rows not shown." in out

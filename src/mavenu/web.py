@@ -1445,8 +1445,20 @@ manually.</p></div>
             conn.close()
         note = (f"Ingested {stats['ingested']}, duplicates {stats['duplicates']}, "
                 f"skipped {stats['skipped']}.")
+        details = ""
+        errors = stats["errors"]
+        if errors:
+            shown = errors[:10]
+            rows = "".join(
+                f"<li>Line {int(error['row'])}: {html.escape(error['error'][:300])}</li>"
+                for error in shown
+            )
+            details = f"<h2>Skipped rows</h2><ul>{rows}</ul>"
+            remaining = len(errors) - len(shown)
+            if remaining:
+                details += f"<p>{remaining} more skipped rows not shown.</p>"
         return _html(200, "Q08 — Ingest",
-                     f"<p>{html.escape(note)}</p>"
+                     f"<p>{html.escape(note)}</p>{details}"
                      "<p><a href=\"/project_q08\">Back to dashboard</a> · "
                      "<a href=\"/project_q08/reviews\">Reviews →</a></p>")
 

@@ -76,3 +76,11 @@ consistent snapshot. Synthetic tests verify consistency across a committed
 concurrent queue resolution and preserve caller-owned transaction boundaries.
 
 The dashboard total review count is read inside that same snapshot.
+
+### Browser CSV row feedback
+
+The browser import reports the total accepted, duplicate, and skipped rows.
+For up to ten skipped rows it shows the physical starting line and a length-
+limited, HTML-escaped validation cause, without repeating review text or other
+row cells. An omitted-row count explains when there are more than ten errors.
+Valid adjacent rows can still be imported.
