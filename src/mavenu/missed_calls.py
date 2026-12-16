@@ -226,20 +226,20 @@ def _repeat_count(conn: sqlite3.Connection, caller_hash: str, missed_at: str) ->
 
 
 @contextmanager
-def _intake_write(conn: sqlite3.Connection):
+def _missed_call_write(conn: sqlite3.Connection):
     nested = conn.in_transaction
-    conn.execute("SAVEPOINT missed_call_intake" if nested else "BEGIN IMMEDIATE")
+    conn.execute("SAVEPOINT missed_call_write" if nested else "BEGIN IMMEDIATE")
     try:
         yield
         if nested:
-            conn.execute("RELEASE SAVEPOINT missed_call_intake")
+            conn.execute("RELEASE SAVEPOINT missed_call_write")
         else:
             conn.commit()
     except BaseException:
         if conn.in_transaction:
             if nested:
-                conn.execute("ROLLBACK TO SAVEPOINT missed_call_intake")
-                conn.execute("RELEASE SAVEPOINT missed_call_intake")
+                conn.execute("ROLLBACK TO SAVEPOINT missed_call_write")
+                conn.execute("RELEASE SAVEPOINT missed_call_write")
             else:
                 conn.rollback()
         raise
@@ -260,7 +260,7 @@ def ingest_event(
     An event with the same caller + timestamp as an existing row is a
     duplicate: no new row is created and the original is reported.
     """
-    with _intake_write(conn):
+    with _missed_call_write(conn):
         return _ingest_event(conn, raw, source=source, actor=actor, scorer=scorer, now=now)
 
 
@@ -469,7 +469,7 @@ def ingest_with_idempotency(
             conn, raw_or_csv, **kwargs)
         return {"status": 201, "body": body, "replayed": False}
 
-    with _intake_write(conn):
+    with _missed_call_write(conn):
         hit = _get_idempotency(conn, idempotency_key, ttl_hours)
         if hit is not None:
             return hit
@@ -550,17 +550,16 @@ def claim_call(
     if not assignee or not assignee.strip():
         raise ValidationError({"assignee": "An assignee name is required."})
     now = utcnow_iso()
-    with conn:
+    with _missed_call_write(conn):
         updated = conn.execute(
             "UPDATE missed_calls SET assigned_to = ?, updated_at = ? WHERE id = ? AND state = ?",
             (assignee.strip(), now, call["id"], call["state"]),
         )
         if updated.rowcount != 1:
             raise InvalidTransition("The call changed before assignment. Refresh and try again.")
-        # _record_call_event commits both the assignment and its audit row.
         _record_call_event(
             conn, call["id"], public_id, "call.claimed", actor,
-            detail={"assigned_to": assignee.strip()}, created=now,
+            detail={"assigned_to": assignee.strip()}, created=now, commit=False,
         )
     return get_call(conn, public_id)
 
@@ -590,17 +589,16 @@ def log_outcome(
     if to_state in ("booked", "lost"):
         stamp_updates["outcome_at"] = now_iso
     sets = ", ".join(f"{k} = ?" for k in stamp_updates)
-    with conn:
+    with _missed_call_write(conn):
         updated = conn.execute(
             f"UPDATE missed_calls SET {sets} WHERE id = ? AND state = ?",
             (*stamp_updates.values(), call["id"], call["state"]),
         )
         if updated.rowcount != 1:
             raise InvalidTransition("The call changed before the outcome was recorded. Refresh and try again.")
-        # _record_call_event commits both the outcome and its audit row.
         _record_call_event(
             conn, call["id"], public_id, f"call.{to_state}", actor,
-            from_state=call["state"], to_state=to_state, created=now_iso,
+            from_state=call["state"], to_state=to_state, created=now_iso, commit=False,
         )
     return get_call(conn, public_id)
 
