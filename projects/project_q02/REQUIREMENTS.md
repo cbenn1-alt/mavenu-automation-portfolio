@@ -75,7 +75,8 @@ with an outbox queue — it does not send real messages.
 - FR-6.2 `flush_outbox(adapter)` hands queued rows to a `MessageAdapter`
   and writes one `send_log` row per outbox row; flushed rows are never
   flushed twice. v1 ships only `StubMessageAdapter` (status
-  `stub-logged`; delivers nothing).
+  `stub-logged`; delivers nothing). The demo saves flush status and its
+  database log together; this does not guarantee exactly-once delivery.
 
 ### FR-7 Expiry
 - FR-7.1 `sweep_expired(now, expiry_days=30)` moves open estimates older

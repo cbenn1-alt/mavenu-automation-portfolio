@@ -392,30 +392,35 @@ def flush_outbox(
 ) -> list[dict]:
     """Hand every queued outbox row to the adapter and log the outcome.
 
-    One send-log row per outbox row (UNIQUE on outbox_id), so a flushed row
-    is never flushed twice. With the stub adapter this is a pure
-    bookkeeping pass: it proves the pipeline shape without sending.
+    Save the send log and outbox status together per row. The shipped
+    adapter is a synthetic bookkeeping stub: it sends nothing. This local
+    transaction cannot undo external delivery by a real adapter.
     """
     adapter = adapter or StubMessageAdapter()
     now_iso = _now_or(now).isoformat()
     flushed = []
-    for row in outbox(conn, status="queued"):
-        result = adapter.send(row["recipient_label"], row["subject"], row["body"])
-        status = str(result.get("status", "unknown"))
-        conn.execute(
-            "UPDATE estimate_outbox SET status = 'sent', sent_at = ? WHERE id = ?",
-            (now_iso, row["id"]),
-        )
-        conn.execute(
-            """
-            INSERT INTO send_log (outbox_id, adapter, status, detail, created_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(outbox_id) DO NOTHING
-            """,
-            (row["id"], adapter.name, status,
-             json.dumps(result, sort_keys=True, default=str), now_iso),
-        )
-        conn.commit()
+    for candidate in outbox(conn, status="queued"):
+        with _estimate_write(conn):
+            row = conn.execute(
+                "SELECT * FROM estimate_outbox WHERE id = ? AND status = 'queued'",
+                (candidate["id"],),
+            ).fetchone()
+            if row is None:
+                continue
+            result = adapter.send(row["recipient_label"], row["subject"], row["body"])
+            status = str(result.get("status", "unknown"))
+            conn.execute(
+                "UPDATE estimate_outbox SET status = 'sent', sent_at = ? WHERE id = ?",
+                (now_iso, row["id"]),
+            )
+            conn.execute(
+                """
+                INSERT INTO send_log (outbox_id, adapter, status, detail, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (row["id"], adapter.name, status,
+                 json.dumps(result, sort_keys=True, default=str), now_iso),
+            )
         flushed.append({"outbox_id": row["id"], "adapter": adapter.name,
                         "status": status})
     return flushed
