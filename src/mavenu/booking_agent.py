@@ -395,6 +395,17 @@ def send_turn(
     escalation package. Raises KeyError for an unknown conversation and
     ValueError for a turn on a terminal conversation.
     """
+    booking_ref = None
+    with _booking_scope(conn):
+        reply = _send_turn(conn, public_id, text, now, adapter, policy)
+        if reply["state"] == BOOKED:
+            booking_ref = _get_conversation(conn, public_id)["booking_ref"]
+    if booking_ref is not None:
+        log_system_event("booking_agent.booked", {"conversation": public_id, "ref": booking_ref})
+    return reply
+
+
+def _send_turn(conn, public_id, text, now, adapter, policy) -> dict[str, Any]:
     adapter = adapter or DemoBookingAdapter()
     manager = DialogueManager(policy)
     conversation = _get_conversation(conn, public_id)
@@ -439,7 +450,6 @@ def send_turn(
                   result.agent_message, now)
         _set_state(conn, conversation["id"], HANDOFF, now,
                    handoff_reason=result.handoff_reason)
-        conn.commit()
         return _turn_payload(public_id, result)
 
     if result.state == CONFIRM and result.action == "ask":
@@ -458,7 +468,6 @@ def send_turn(
             _log_agent_turn(conn, conversation["id"], result, now)
             _escalate(conn, conversation, reason, detail, now)
             _set_state(conn, conversation["id"], HANDOFF, now, handoff_reason=reason)
-            conn.commit()
             return _turn_payload(public_id, result)
         offer = slots[0]
         result.agent_message = DialogueManager.confirm_prompt(offer["when"], offer["slot_id"])
@@ -467,7 +476,6 @@ def send_turn(
 
     _set_state(conn, conversation["id"], result.state, now)
     _log_agent_turn(conn, conversation["id"], result, now)
-    conn.commit()
     return _turn_payload(public_id, result)
 
 
@@ -563,7 +571,6 @@ def _complete_booking(
         _log_agent_turn(conn, conversation["id"], handoff_result, now)
         _escalate(conn, conversation, reason, detail, now)
         _set_state(conn, conversation["id"], HANDOFF, now, handoff_reason=reason)
-        conn.commit()
         return _turn_payload(conversation["public_id"], handoff_result)
 
     # Adapter confirmed -> and only now -> persist the booking.
@@ -596,9 +603,6 @@ def _complete_booking(
         transition=(CONFIRM, BOOKED),
     )
     _log_agent_turn(conn, conversation["id"], booked_result, now)
-    conn.commit()
-    log_system_event("booking_agent.booked",
-                     {"conversation": conversation["public_id"], "ref": ref})
     return _turn_payload(conversation["public_id"], booked_result)
 
 
