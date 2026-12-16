@@ -671,3 +671,38 @@ def test_ingest_only_ignores_the_batch_key_conflict(seeded):
         kp.ingest_csv(seeded, "north", PERIOD, NORTH_CSV, label="not-a-replay")
     assert seeded.execute("SELECT count(*) FROM kpi_ingests").fetchone()[0] == 0
     assert not seeded.in_transaction
+
+
+@pytest.mark.parametrize("in_outer_transaction", [False, True])
+@pytest.mark.parametrize("csv_text,counts", [
+    (NORTH_CSV, (3, 1)),
+    ("ticket_id,date,rev_usd,cost_usd,callback_flag\n"
+     "x,2026-09-03,20.00,5.00,N\n", (0, 1)),
+])
+def test_ingest_late_audit_failure_rolls_back_and_can_retry(
+    seeded, monkeypatch, in_outer_transaction, csv_text, counts,
+):
+    before_outer = list(seeded.iterdump())
+    if in_outer_transaction:
+        seeded.execute("UPDATE kpi_locations SET active = 0 WHERE code = 'west'")
+    before = list(seeded.iterdump())
+    record_event = kp._record_event
+
+    def fail_on_completion(conn, entity_type, entity_id, event_type, actor, detail, clock):
+        if event_type == "ingest.completed":
+            raise RuntimeError("synthetic audit persistence failure")
+        return record_event(conn, entity_type, entity_id, event_type, actor, detail, clock)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(kp, "_record_event", fail_on_completion)
+        with pytest.raises(RuntimeError, match="synthetic audit persistence failure"):
+            kp.ingest_csv(seeded, "north", PERIOD, csv_text, label="retry")
+    assert list(seeded.iterdump()) == before
+    assert seeded.in_transaction is in_outer_transaction
+    stats = kp.ingest_csv(seeded, "north", PERIOD, csv_text, label="retry")
+    assert not stats["deduped"]
+    assert (stats["staged"], stats["quarantined"]) == counts
+    assert seeded.in_transaction is in_outer_transaction
+    if in_outer_transaction:
+        seeded.rollback()
+        assert list(seeded.iterdump()) == before_outer

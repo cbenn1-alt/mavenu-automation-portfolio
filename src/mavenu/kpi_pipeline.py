@@ -259,38 +259,60 @@ def ingest_csv(
         label = "csv:" + hashlib.sha256(
             (csv_text or "").encode("utf-8")).hexdigest()[:16]
     batch_key = (location_id, period, label)
-    find_batch = ("SELECT id FROM kpi_ingests "
-                  "WHERE location_id = ? AND period = ? AND label = ?")
-    existing = conn.execute(find_batch, batch_key).fetchone()
-    if existing is None:
-        now = clock()
-        owns_transaction = not conn.in_transaction
-        try:
-            cur = conn.execute(
-                """INSERT INTO kpi_ingests
-                   (location_id, period, label, actor, created_at)
-                   VALUES (?, ?, ?, ?, ?)
-                   ON CONFLICT(location_id, period, label) DO NOTHING""",
-                (*batch_key, actor, now),
-            )
-        except sqlite3.Error:
-            if owns_transaction and conn.in_transaction:
-                conn.rollback()
-            raise
-        if cur.rowcount == 0:
-            # Another connection won after the initial lookup. Release any
-            # write transaction opened by the no-op, not a caller's transaction.
-            try:
-                existing = conn.execute(find_batch, batch_key).fetchone()
-                if existing is None:
-                    raise KpiPipelineError("Existing batch not found after ingest conflict")
-            finally:
-                if owns_transaction:
-                    conn.rollback()
+    existing = _find_ingest(conn, batch_key)
     if existing is not None:
-        return {"staged": 0, "quarantined": 0, "alerts": 0,
-                "quarantine_reasons": [], "schema_map_id": map_id,
-                "ingest_id": existing["id"], "deduped": True}
+        return _deduped_ingest(existing["id"], map_id)
+    now = clock()
+    conn.execute("SAVEPOINT kpi_ingest")
+    try:
+        result = _write_ingest(
+            conn, batch_key, map_id=map_id, schema_map=schema_map,
+            schema_version=schema_version, location_code=location_code,
+            headers=headers, rows=rows, actor=actor, now=now, clock=clock,
+        )
+        conn.execute("RELEASE SAVEPOINT kpi_ingest")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT kpi_ingest")
+            conn.execute("RELEASE SAVEPOINT kpi_ingest")
+        raise
+    return result
+
+
+def _find_ingest(conn: sqlite3.Connection, batch_key: tuple[int, str, str]):
+    return conn.execute(
+        "SELECT id FROM kpi_ingests WHERE location_id = ? AND period = ? AND label = ?",
+        batch_key,
+    ).fetchone()
+
+
+def _deduped_ingest(ingest_id: int, map_id: int) -> dict:
+    return {"staged": 0, "quarantined": 0, "alerts": 0,
+            "quarantine_reasons": [], "schema_map_id": map_id,
+            "ingest_id": ingest_id, "deduped": True}
+
+
+def _write_ingest(
+    conn: sqlite3.Connection, batch_key: tuple[int, str, str], *,
+    map_id: int, schema_map: dict, schema_version: int, location_code: str,
+    headers: list[str], rows: list[dict], actor: str, now: str,
+    clock: Callable[[], str],
+) -> dict:
+    """Persist the batch, parsed rows and audit inside the caller's savepoint."""
+    location_id, period, label = batch_key
+    cur = conn.execute(
+        """INSERT INTO kpi_ingests
+           (location_id, period, label, actor, created_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(location_id, period, label) DO NOTHING""",
+        (*batch_key, actor, now),
+    )
+    if cur.rowcount == 0:
+        # Another connection won after the initial lookup.
+        existing = _find_ingest(conn, batch_key)
+        if existing is None:
+            raise KpiPipelineError("Existing batch not found after ingest conflict")
+        return _deduped_ingest(existing["id"], map_id)
     ingest_id = cur.lastrowid
     mapped_columns = set(schema_map.values())
 
@@ -346,7 +368,6 @@ def ingest_csv(
         _record_event(conn, "ingest", ingest_id, "ingest.completed", actor,
                       {"location_code": location_code, "period": period,
                        "label": label, **stats}, clock)
-        conn.commit()
         return stats
     # --- per-row validate + stage -----------------------------------------
     for idx, row in enumerate(rows, start=1):
@@ -393,7 +414,6 @@ def ingest_csv(
     _record_event(conn, "ingest", ingest_id, "ingest.completed", actor,
                   {"location_code": location_code, "period": period,
                    "label": label, **stats}, clock)
-    conn.commit()
     return stats
 
 
