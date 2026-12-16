@@ -657,9 +657,21 @@ def dashboard_stats(conn: sqlite3.Connection, *, now: Optional[datetime] = None)
     - contact_rate: (connected + booked) / total missed calls
     - median_time_to_callback_minutes: median(missed_at -> first attempted)
       over calls that have been attempted
-    Every total must reconcile with the source rows (asserted by tests).
+    All totals are read from one SQLite snapshot and reconcile with source rows.
     """
-    now = _now_or(now)
+    conn.execute("SAVEPOINT missed_call_dashboard")
+    try:
+        stats = _dashboard_stats(conn)
+        conn.execute("RELEASE SAVEPOINT missed_call_dashboard")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT missed_call_dashboard")
+            conn.execute("RELEASE SAVEPOINT missed_call_dashboard")
+        raise
+    return stats
+
+
+def _dashboard_stats(conn: sqlite3.Connection) -> dict:
     by_state = {
         r["state"]: r["c"]
         for r in conn.execute(

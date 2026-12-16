@@ -415,3 +415,48 @@ def test_sla_sweep_rolls_back_notification_and_flag_on_audit_failure(conn, monke
     assert conn.execute("SELECT COUNT(*) FROM owner_notifications").fetchone()[0] == 0
     assert mc.call_events(conn, call["id"]) == history
     assert len(mc.sweep_sla(conn, now=T0)) == 1
+
+
+def test_dashboard_uses_one_snapshot_across_committed_callback_and_ingestion(conn, settings):
+    assert conn.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+    mc.ingest_event(conn, event("2026-10-23T10:00:00", C1), now=T0)
+    original = mc.dashboard_stats(conn)
+
+    class InterleavedRead:
+        committed = False
+
+        def __getattr__(self, name):
+            return getattr(conn, name)
+
+        def execute(self, sql, *args):
+            if not self.committed and "SELECT COUNT(*) AS c FROM missed_calls" in sql:
+                self.committed = True
+                writer = get_connection(settings.db_path)
+                try:
+                    mc.log_outcome(writer, "MC-000001", "attempted", "synthetic-reviewer", now=T0)
+                    mc.ingest_event(writer, event("2026-10-23T11:00:00", C2), now=T0)
+                finally:
+                    writer.close()
+            return conn.execute(sql, *args)
+
+    reader = InterleavedRead()
+    assert mc.dashboard_stats(reader) == original
+    assert reader.committed and not conn.in_transaction
+    fresh = mc.dashboard_stats(conn)
+    assert fresh["total"] == 2
+    assert fresh["by_state"] == {"attempted": 1, "pending": 1}
+    assert fresh["attempted_calls"] == 1
+    assert fresh["median_time_to_callback_minutes"] == 120.0
+
+
+def test_dashboard_does_not_commit_caller_work(conn):
+    conn.execute("BEGIN")
+    conn.execute("CREATE TABLE dashboard_caller_work (value INTEGER)")
+    conn.execute("INSERT INTO dashboard_caller_work VALUES (1)")
+    assert mc.dashboard_stats(conn)["total"] == 0
+    assert conn.in_transaction
+    assert conn.execute("SELECT value FROM dashboard_caller_work").fetchone()[0] == 1
+    conn.rollback()
+    assert conn.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE name = 'dashboard_caller_work'"
+    ).fetchone()[0] == 0
