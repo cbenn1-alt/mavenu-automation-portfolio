@@ -534,3 +534,33 @@ def test_draft_decision_and_audit_commit_together(conn, nested):
     if nested:
         conn.rollback()
         assert list(conn.iterdump()) == original
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_draft_generation_and_audit_commit_together(conn, nested):
+    review = ingest_event(conn, _event("generate-audit"), now=T0)
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_generated_draft BEFORE INSERT ON review_events
+        WHEN NEW.event_type = 'draft_generated'
+        BEGIN SELECT RAISE(ABORT, 'synthetic generation audit failure'); END
+    """)
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("UPDATE reviews SET title = 'caller-owned' WHERE id = ?",
+                     (review["review_id"],))
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic generation audit failure"):
+        generate_draft(conn, review["review_id"], created_by="reviewer")
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+    conn.execute("DROP TRIGGER fail_generated_draft")
+    result = generate_draft(conn, review["review_id"], created_by="reviewer")
+    assert result["status"] == "draft"
+    assert conn.execute(
+        "SELECT actor FROM review_events WHERE review_id = ? AND event_type = 'draft_generated'",
+        (review["review_id"],),
+    ).fetchone()[0] == "reviewer"
+    assert conn.in_transaction is nested
+    if nested:
+        conn.rollback()
+        assert list(conn.iterdump()) == original
