@@ -287,3 +287,36 @@ def test_cadence_rolls_back_step_if_audit_insert_fails(conn):
     conn.execute("DROP TRIGGER test_reject_followup_audit")
     assert len(ca.run_cadence(conn, now=T0)["queued"]) == 1
     assert es.get_estimate(conn, estimate["public_id"])["followup_count"] == 1
+
+
+def test_expiry_does_not_overwrite_acceptance_after_selection(conn, monkeypatch):
+    estimate = sent_estimate(conn, days_ago=31)
+    list_open = ca._open_estimates
+
+    def snapshot_then_accept(connection):
+        found = list(list_open(connection))
+        es.transition_estimate(connection, estimate["public_id"], "accepted", "reviewer", now=T0)
+        return found
+
+    monkeypatch.setattr(ca, "_open_estimates", snapshot_then_accept)
+    assert ca.sweep_expired(conn, now=T0) == []
+    assert es.get_estimate(conn, estimate["public_id"])["state"] == "accepted"
+
+
+def test_expiry_rolls_back_if_audit_insert_fails(conn):
+    estimate = sent_estimate(conn, days_ago=31)
+    conn.execute("""
+        CREATE TEMP TRIGGER test_reject_expiry_audit
+        BEFORE INSERT ON estimate_events
+        WHEN NEW.event_type = 'estimate.expired'
+        BEGIN
+            SELECT RAISE(ABORT, 'synthetic expiry audit failure');
+        END
+    """)
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic expiry audit failure"):
+        ca.sweep_expired(conn, now=T0)
+    assert list(conn.iterdump()) == before
+    assert not conn.in_transaction
+    conn.execute("DROP TRIGGER test_reject_expiry_audit")
+    assert ca.sweep_expired(conn, now=T0)[0]["public_id"] == estimate["public_id"]
