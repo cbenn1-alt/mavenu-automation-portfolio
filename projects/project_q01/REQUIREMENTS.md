@@ -61,6 +61,10 @@ call records** — no telephony integration.
 - FR-5.4 Every state change writes a `call_events` row (actor, from/to,
   detail) and a JSON stdout log line.
 
+- Callback assignment and outcome changes are stored with their database
+  audit entries in one write scope. An audit write failure rolls back the
+  action without committing or rolling back unrelated caller work.
+
 ### FR-6 Failure analysis
 - FR-6.1 Repeat-ID anomaly: the 3rd missed call from one caller hash within
   24h is flagged `repeat-id-anomaly`; the flag never auto-trusts or drops.

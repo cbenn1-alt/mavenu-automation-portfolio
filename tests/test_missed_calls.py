@@ -602,3 +602,31 @@ def test_csv_framing_error_does_not_import_valid_prefix(conn, keyed, header_erro
     assert conn.execute("SELECT COUNT(*) FROM missed_calls").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM call_events").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM call_idempotency_keys").fetchone()[0] == int(keyed)
+
+
+@pytest.mark.parametrize("operation,event_type", [
+    ("claim", "call.claimed"), ("outcome", "call.attempted"),
+])
+def test_operator_action_preserves_caller_transaction(conn, operation, event_type):
+    mc.ingest_event(conn, event("2026-10-23T10:00:00", C1), now=T0)
+    original = list(conn.iterdump())
+    conn.execute("BEGIN")
+    conn.execute("CREATE TABLE operator_caller_work (value TEXT)")
+    conn.execute("INSERT INTO operator_caller_work VALUES ('caller')")
+    conn.execute(f"""
+        CREATE TEMP TRIGGER fail_operator_audit BEFORE INSERT ON call_events
+        WHEN NEW.event_type = '{event_type}'
+        BEGIN SELECT RAISE(ABORT, 'synthetic operator audit failure'); END
+    """)
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic operator audit failure"):
+        _operator_update(conn, operation)
+    assert conn.in_transaction
+    assert list(conn.iterdump()) == before
+    assert conn.execute("SELECT value FROM operator_caller_work").fetchone()[0] == "caller"
+    conn.execute("DROP TRIGGER fail_operator_audit")
+    updated = _operator_update(conn, operation)
+    assert conn.in_transaction
+    assert mc.call_events(conn, updated["id"])[-1]["event_type"] == event_type
+    conn.rollback()
+    assert list(conn.iterdump()) == original
