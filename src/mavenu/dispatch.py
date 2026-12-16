@@ -59,6 +59,7 @@ import json
 import sqlite3
 import time
 from dataclasses import dataclass
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional, Protocol
 
@@ -631,33 +632,48 @@ def _event(conn: sqlite3.Connection, event_type: str, actor: str,
                      {"actor": actor, "run_id": run_id, **(detail or {})})
 
 
+@contextmanager
+def _dispatch_intake(conn: sqlite3.Connection):
+    """Save an intake row and its audit event without committing caller work."""
+    conn.execute("SAVEPOINT dispatch_intake")
+    try:
+        yield
+        conn.execute("RELEASE SAVEPOINT dispatch_intake")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT dispatch_intake")
+            conn.execute("RELEASE SAVEPOINT dispatch_intake")
+        raise
+
+
 def create_tech(conn: sqlite3.Connection, raw: Mapping[str, Any],
                 actor: str = "system",
                 now: Optional[datetime] = None) -> dict:
     """Validate + insert a tech. Natural-key idempotent on ``external_id``."""
     tech = normalize_tech(raw)
-    existing = conn.execute(
-        "SELECT id FROM dispatch_techs WHERE external_id = ?",
-        (tech.external_id,)).fetchone()
-    if existing:
-        return {"id": existing["id"], "external_id": tech.external_id,
-                "replayed": True}
-    cur = conn.execute(
-        """INSERT INTO dispatch_techs
-           (external_id, name, skills, home_zone, shift_start, shift_end,
-            current_load, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (tech.external_id, tech.name, json.dumps(sorted(tech.skills)),
-         tech.home_zone, tech.shift_start, tech.shift_end,
-         json.dumps([{"zone": c.zone, "start": c.start, "end": c.end,
-                      "label": c.label} for c in tech.current_load]),
-         (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")))
-    conn.commit()
-    _event(conn, "tech.created", actor,
-           {"external_id": tech.external_id, "skills": sorted(tech.skills)},
-           now=now)
-    return {"id": cur.lastrowid, "external_id": tech.external_id,
-            "replayed": False}
+    with _dispatch_intake(conn):
+        cur = conn.execute(
+            """INSERT INTO dispatch_techs
+               (external_id, name, skills, home_zone, shift_start, shift_end,
+                current_load, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(external_id) DO NOTHING""",
+            (tech.external_id, tech.name, json.dumps(sorted(tech.skills)),
+             tech.home_zone, tech.shift_start, tech.shift_end,
+             json.dumps([{"zone": c.zone, "start": c.start, "end": c.end,
+                          "label": c.label} for c in tech.current_load]),
+             (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")))
+        if not cur.rowcount:
+            existing = conn.execute(
+                "SELECT id FROM dispatch_techs WHERE external_id = ?",
+                (tech.external_id,)).fetchone()
+            return {"id": existing["id"], "external_id": tech.external_id,
+                    "replayed": True}
+        _event(conn, "tech.created", actor,
+               {"external_id": tech.external_id, "skills": sorted(tech.skills)},
+               now=now)
+        return {"id": cur.lastrowid, "external_id": tech.external_id,
+                "replayed": False}
 
 
 def create_job(conn: sqlite3.Connection, raw: Mapping[str, Any],
@@ -665,27 +681,28 @@ def create_job(conn: sqlite3.Connection, raw: Mapping[str, Any],
                now: Optional[datetime] = None) -> dict:
     """Validate + insert a job. Natural-key idempotent on ``external_id``."""
     job = normalize_job(raw)
-    existing = conn.execute(
-        "SELECT id FROM dispatch_jobs WHERE external_id = ?",
-        (job.external_id,)).fetchone()
-    if existing:
-        return {"id": existing["id"], "external_id": job.external_id,
-                "replayed": True}
-    cur = conn.execute(
-        """INSERT INTO dispatch_jobs
-           (external_id, zone, skill, duration_min, priority, window_start,
-            window_end, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (job.external_id, job.zone, job.skill, job.duration_min, job.priority,
-         job.window_start, job.window_end,
-         (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")))
-    conn.commit()
-    _event(conn, "job.created", actor,
-           {"external_id": job.external_id, "skill": job.skill,
-            "zone": job.zone},
-           now=now)
-    return {"id": cur.lastrowid, "external_id": job.external_id,
-            "replayed": False}
+    with _dispatch_intake(conn):
+        cur = conn.execute(
+            """INSERT INTO dispatch_jobs
+               (external_id, zone, skill, duration_min, priority, window_start,
+                window_end, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT(external_id) DO NOTHING""",
+            (job.external_id, job.zone, job.skill, job.duration_min, job.priority,
+             job.window_start, job.window_end,
+             (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")))
+        if not cur.rowcount:
+            existing = conn.execute(
+                "SELECT id FROM dispatch_jobs WHERE external_id = ?",
+                (job.external_id,)).fetchone()
+            return {"id": existing["id"], "external_id": job.external_id,
+                    "replayed": True}
+        _event(conn, "job.created", actor,
+               {"external_id": job.external_id, "skill": job.skill,
+                "zone": job.zone},
+               now=now)
+        return {"id": cur.lastrowid, "external_id": job.external_id,
+                "replayed": False}
 
 
 def list_techs(conn: sqlite3.Connection) -> list[dict]:
@@ -748,33 +765,40 @@ def record_override(conn: sqlite3.Connection, job_external_id: str,
             {"reason": f"An override reason is required "
                        f"(>= {OVERRIDE_REASON_MIN_CHARS} chars) — every "
                        f"override is audited."})
-    job = conn.execute(
-        "SELECT id FROM dispatch_jobs WHERE external_id = ?",
-        (job_external_id,)).fetchone()
-    if job is None:
-        raise KeyError(f"No job {job_external_id!r}.")
-    tech_id = None
-    if kind in (OVERRIDE_PIN, OVERRIDE_REASSIGN):
-        if not tech_external_id:
-            raise ValidationError(
-                {"tech_id": f"{kind} requires a tech."})
-        tech = conn.execute(
-            "SELECT id FROM dispatch_techs WHERE external_id = ?",
-            (tech_external_id,)).fetchone()
-        if tech is None:
-            raise KeyError(f"No tech {tech_external_id!r}.")
-        tech_id = tech["id"]
-    cur = conn.execute(
-        """INSERT INTO dispatch_overrides
-           (job_id, tech_id, kind, reason, actor, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)""",
-        (job["id"], tech_id, kind, reason, actor,
-         (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")))
-    conn.commit()
-    _event(conn, "override.recorded", actor,
-           {"job": job_external_id, "tech": tech_external_id, "kind": kind,
-            "reason": reason},
-           now=now)
+    conn.execute("SAVEPOINT dispatch_override")
+    try:
+        job = conn.execute(
+            "SELECT id FROM dispatch_jobs WHERE external_id = ?",
+            (job_external_id,)).fetchone()
+        if job is None:
+            raise KeyError(f"No job {job_external_id!r}.")
+        tech_id = None
+        if kind in (OVERRIDE_PIN, OVERRIDE_REASSIGN):
+            if not tech_external_id:
+                raise ValidationError(
+                    {"tech_id": f"{kind} requires a tech."})
+            tech = conn.execute(
+                "SELECT id FROM dispatch_techs WHERE external_id = ?",
+                (tech_external_id,)).fetchone()
+            if tech is None:
+                raise KeyError(f"No tech {tech_external_id!r}.")
+            tech_id = tech["id"]
+        cur = conn.execute(
+            """INSERT INTO dispatch_overrides
+               (job_id, tech_id, kind, reason, actor, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (job["id"], tech_id, kind, reason, actor,
+             (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")))
+        _event(conn, "override.recorded", actor,
+               {"job": job_external_id, "tech": tech_external_id, "kind": kind,
+                "reason": reason},
+               now=now)
+        conn.execute("RELEASE SAVEPOINT dispatch_override")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT dispatch_override")
+            conn.execute("RELEASE SAVEPOINT dispatch_override")
+        raise
     return {"id": cur.lastrowid, "job": job_external_id,
             "tech": tech_external_id, "kind": kind}
 
@@ -801,74 +825,81 @@ def run_solver(conn: sqlite3.Connection,
     returns a summary dict.
     """
     policy = policy or GreedyLocalImprovementPolicy()
-    techs, jobs = _load_domain(conn)
-    pins = current_pins(conn)
-    t0 = time.perf_counter()
+    conn.execute("SAVEPOINT dispatch_run")
+    try:
+        techs, jobs = _load_domain(conn)
+        pins = current_pins(conn)
+        t0 = time.perf_counter()
 
-    solution = policy.solve(jobs, techs, pins)
-    violations = verify_solution(techs, jobs,
-                                 {a.job_id: a for a in solution.assignments},
-                                 pins)
-    if violations:
-        # Structural invariant broken — never persist a bad plan.
-        raise DispatchError(
-            "Solver produced constraint violations: " + "; ".join(violations))
+        solution = policy.solve(jobs, techs, pins)
+        violations = verify_solution(techs, jobs,
+                                     {a.job_id: a for a in solution.assignments},
+                                     pins)
+        if violations:
+            # Structural invariant broken — never persist a bad plan.
+            raise DispatchError(
+                "Solver produced constraint violations: " + "; ".join(violations))
 
-    baseline = NearestAvailableBaseline(
-        lateness_weight=getattr(policy, "lateness_weight",
-                                DEFAULT_LATENESS_WEIGHT))
-    baseline_solution = baseline.solve(jobs, techs, pins)
-    duration_ms = int((time.perf_counter() - t0) * 1000)
+        baseline = NearestAvailableBaseline(
+            lateness_weight=getattr(policy, "lateness_weight",
+                                    DEFAULT_LATENESS_WEIGHT))
+        baseline_solution = baseline.solve(jobs, techs, pins)
+        duration_ms = int((time.perf_counter() - t0) * 1000)
 
-    if baseline_solution.total_cost > 0:
-        gap_pct = ((baseline_solution.total_cost - solution.total_cost)
-                   / baseline_solution.total_cost * 100.0)
-    else:
-        gap_pct = 0.0
+        if baseline_solution.total_cost > 0:
+            gap_pct = ((baseline_solution.total_cost - solution.total_cost)
+                       / baseline_solution.total_cost * 100.0)
+        else:
+            gap_pct = 0.0
 
-    created = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
-    cur = conn.execute(
-        """INSERT INTO dispatch_runs
-           (solver, policy_params, total_cost, total_travel, total_lateness,
-            baseline_cost, baseline_travel, cost_gap_pct, assigned_count,
-            infeasible_count, duration_ms, actor, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (policy.name, json.dumps(policy.params, sort_keys=True),
-         solution.total_cost, solution.total_travel, solution.total_lateness,
-         baseline_solution.total_cost, baseline_solution.total_travel,
-         gap_pct, len(solution.assignments), len(solution.infeasible),
-         duration_ms, actor, created))
-    run_id = cur.lastrowid
-    for a in solution.assignments:
-        if not a.reason_codes:
-            raise DispatchError(f"Assignment {a.job_id} has no reason codes.")
-        for code in a.reason_codes:
-            if code not in REASON_CODES:
-                raise DispatchError(f"Unknown reason code {code!r}.")
-        conn.execute(
-            """INSERT INTO dispatch_assignments
-               (run_id, job_id, tech_id, scheduled_start, scheduled_end,
-                travel_minutes, reason_codes, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (run_id, _job_pk(conn, a.job_id), _tech_pk(conn, a.tech_id),
-             a.start, a.start + a.duration_min, a.travel_minutes,
-             json.dumps(a.reason_codes), created))
-    for inf in solution.infeasible:
-        conn.execute(
-            """INSERT INTO dispatch_infeasibility
-               (run_id, job_id, violated, detail, created_at)
-               VALUES (?, ?, ?, ?, ?)""",
-            (run_id, _job_pk(conn, inf.job_id),
-             json.dumps(inf.violated), inf.detail, created))
-    conn.commit()
-    _event(conn, "run.completed", actor,
-           {"run_id": run_id, "solver": policy.name,
-            "assigned": len(solution.assignments),
-            "infeasible": len(solution.infeasible),
-            "cost": round(solution.total_cost, 2),
-            "baseline_cost": round(baseline_solution.total_cost, 2),
-            "gap_pct": round(gap_pct, 2)},
-           run_id=run_id, now=now)
+        created = (now or datetime.now(timezone.utc)).isoformat(timespec="seconds")
+        cur = conn.execute(
+            """INSERT INTO dispatch_runs
+               (solver, policy_params, total_cost, total_travel, total_lateness,
+                baseline_cost, baseline_travel, cost_gap_pct, assigned_count,
+                infeasible_count, duration_ms, actor, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (policy.name, json.dumps(policy.params, sort_keys=True),
+             solution.total_cost, solution.total_travel, solution.total_lateness,
+             baseline_solution.total_cost, baseline_solution.total_travel,
+             gap_pct, len(solution.assignments), len(solution.infeasible),
+             duration_ms, actor, created))
+        run_id = cur.lastrowid
+        for a in solution.assignments:
+            if not a.reason_codes:
+                raise DispatchError(f"Assignment {a.job_id} has no reason codes.")
+            for code in a.reason_codes:
+                if code not in REASON_CODES:
+                    raise DispatchError(f"Unknown reason code {code!r}.")
+            conn.execute(
+                """INSERT INTO dispatch_assignments
+                   (run_id, job_id, tech_id, scheduled_start, scheduled_end,
+                    travel_minutes, reason_codes, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (run_id, _job_pk(conn, a.job_id), _tech_pk(conn, a.tech_id),
+                 a.start, a.start + a.duration_min, a.travel_minutes,
+                 json.dumps(a.reason_codes), created))
+        for inf in solution.infeasible:
+            conn.execute(
+                """INSERT INTO dispatch_infeasibility
+                   (run_id, job_id, violated, detail, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (run_id, _job_pk(conn, inf.job_id),
+                 json.dumps(inf.violated), inf.detail, created))
+        _event(conn, "run.completed", actor,
+               {"run_id": run_id, "solver": policy.name,
+                "assigned": len(solution.assignments),
+                "infeasible": len(solution.infeasible),
+                "cost": round(solution.total_cost, 2),
+                "baseline_cost": round(baseline_solution.total_cost, 2),
+                "gap_pct": round(gap_pct, 2)},
+               run_id=run_id, now=now)
+        conn.execute("RELEASE SAVEPOINT dispatch_run")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT dispatch_run")
+            conn.execute("RELEASE SAVEPOINT dispatch_run")
+        raise
     return {
         "run_id": run_id,
         "solver": policy.name,
