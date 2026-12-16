@@ -298,3 +298,40 @@ def test_duplicate_header_is_rejected_without_writing(
         assert list(conn.iterdump()) == before
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("csv_text", [
+    'ticket_id,date,rev_usd,cost_usd,callback_flag,tech_days\n'
+    'T-100,2026-09-03,450.00,180.00,N,"1.0',
+    '"ticket_id,date,rev_usd,cost_usd,callback_flag,tech_days',
+])
+def test_unterminated_csv_quote_is_rejected_without_writing(api_seed, csv_text):
+    conn = api_seed._conn()
+    try:
+        before = list(conn.iterdump())
+        status, _, body = post_json(api_seed, "/api/kpi/upload", {
+            "location_code": "north", "period": PERIOD, "csv": csv_text,
+        })
+        assert status == 422, body
+        assert "csv" in json.loads(body)["error"]["message"].lower()
+        assert list(conn.iterdump()) == before
+    finally:
+        conn.close()
+
+def test_valid_quoted_csv_preserves_delimiters_and_multiline_cells(api_seed):
+    csv_text = ('ticket_id,date,rev_usd,cost_usd,callback_flag,tech_days,note\r\n'
+                '"JOB, 1",2026-09-03,"1,450.00",180.00,N,1.0,"line 1\r\nline 2"\r\n')
+    status, _, body = post_json(api_seed, "/api/kpi/upload", {
+        "location_code": "north", "period": PERIOD, "csv": csv_text,
+    })
+    assert status == 200, body
+    stats = json.loads(body)
+    assert (stats["staged"], stats["quarantined"], stats["alerts"]) == (1, 0, 1)
+    conn = api_seed._conn()
+    try:
+        job = conn.execute("SELECT job_id, revenue FROM kpi_staging").fetchone()
+        assert tuple(job) == ("JOB, 1", "1450.00")
+        entry, = kp.list_quarantine(conn, period=PERIOD)
+        assert json.loads(entry["raw_json"])["sample_values"] == ["line 1\r\nline 2"]
+    finally:
+        conn.close()

@@ -239,14 +239,21 @@ def ingest_csv(
     period = _reporting_period(period)
     location_id, map_id, schema_map, schema_version = get_schema_map(
         conn, location_code)
-    reader = csv.DictReader(io.StringIO(csv_text or ""))
-    headers = reader.fieldnames or []
+    reader = csv.DictReader(io.StringIO(csv_text or "", newline=""), strict=True)
+    try:
+        headers = reader.fieldnames or []
+    except csv.Error as exc:
+        raise KpiPipelineError(f"Invalid CSV header: {exc}") from exc
     if not headers:
         raise KpiPipelineError("CSV has no header row")
     duplicates = sorted(name for name, count in Counter(headers).items() if count > 1)
     if duplicates:
         names = ", ".join(repr(name) for name in duplicates)
         raise KpiPipelineError(f"CSV has duplicate column headings: {names}")
+    try:
+        rows = list(reader)
+    except csv.Error as exc:
+        raise KpiPipelineError(f"Invalid CSV near line {reader.reader.line_num}: {exc}") from exc
     label = (label or "").strip()
     if not label:
         label = "csv:" + hashlib.sha256(
@@ -275,13 +282,13 @@ def ingest_csv(
     # --- schema drift: unknown columns -----------------------------------
     unknown_columns = [h for h in headers if h not in mapped_columns]
     for col in unknown_columns:
-        sample = [row.get(col, "") for row in _peek_rows(csv_text, col)]
+        sample = [row.get(col, "") for row in rows[:5]]
         conn.execute(
             """INSERT INTO kpi_quarantine
                (location_id, period, source_row, reason, raw_json, created_at)
                VALUES (?, ?, NULL, ?, ?, ?)""",
             (location_id, period, f"unknown_column:{col}",
-             json.dumps({"column": col, "sample_values": sample[:5]},
+             json.dumps({"column": col, "sample_values": sample},
                         sort_keys=True), now),
         )
         _raise_alert(conn, "schema_drift", location_id, period,
@@ -295,7 +302,6 @@ def ingest_csv(
     quarantined = 0
     staged = 0
     reasons: list[str] = []
-    rows = list(reader)
     if missing_columns:
         for idx, row in enumerate(rows, start=1):
             reason = "missing_mapped_column:" + ",".join(sorted(missing_columns))
@@ -381,11 +387,6 @@ def _csv_source_cells(row: dict, headers: list[str]) -> dict:
     if None in row:
         return {"columns": named, "extra_cells": row[None]}
     return named
-
-
-def _peek_rows(csv_text: str, col: str) -> list[dict]:
-    reader = csv.DictReader(io.StringIO(csv_text or ""))
-    return list(reader)
 
 
 def _validate_mapped(mapped: dict) -> Optional[str]:
