@@ -4,6 +4,7 @@ All fixtures are synthetic. No real people, no real phone numbers.
 """
 import json
 import random
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -589,6 +590,53 @@ def test_purge_old_conversations(conn):
     assert all(v == "[purged]" for v in convo["slots"].values())
     assert convo["state"] == BOOKED  # booking record itself kept
     assert convo["booking_ref"].startswith("QB-")
+
+
+def test_purge_clears_closed_booking_and_handoff_content_copies(conn):
+    old = (NOW - timedelta(days=100)).isoformat(timespec="seconds")
+    booking_id, _ = run_script(conn, HAPPY_SCRIPT)
+    handoff_id, _ = run_script(conn, ["i need hvac", "58102", "???"])
+    recent_id, _ = run_script(conn, HAPPY_SCRIPT)
+    recent = next(b for b in ba.list_bookings(conn) if b["conversation_public_id"] == recent_id)
+    before = ba.handoff_queue(conn)[0]
+    assert before["conversation_public_id"] == handoff_id
+    assert before["transcript"] and before["slots"]
+    conn.execute("UPDATE booking_conversations SET updated_at = ? WHERE public_id IN (?, ?)",
+                 (old, booking_id, handoff_id))
+    conn.commit()
+
+    assert ba.purge_old_conversations(conn, now=NOW)["conversations"] == 2
+    handoff = ba.handoff_queue(conn)[0]
+    assert handoff == {**before, "transcript": [], "slots": {}}
+    bookings = {b["conversation_public_id"]: b for b in ba.list_bookings(conn)}
+    assert bookings[booking_id]["slots"] == {}
+    assert bookings[booking_id]["slot_when"] == ""
+    assert bookings[booking_id]["booking_ref"] == ba.get_conversation(conn, booking_id)["booking_ref"]
+    assert bookings[recent_id] == recent
+    again = ba.purge_old_conversations(conn, now=NOW)
+    assert again["turns"] == again["slots"] == 0
+
+
+def test_purge_rolls_back_after_booking_copy_write_failure(conn):
+    pid, _ = run_script(conn, HAPPY_SCRIPT)
+    old = (NOW - timedelta(days=100)).isoformat(timespec="seconds")
+    conn.execute("UPDATE booking_conversations SET updated_at = ? WHERE public_id = ?", (old, pid))
+    conn.commit()
+    original = ba.get_conversation(conn, pid)
+    bookings = ba.list_bookings(conn)
+
+    conn.execute("CREATE TABLE caller_work(value TEXT)")
+    conn.execute("INSERT INTO caller_work VALUES ('keep')")
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_purge BEFORE UPDATE ON booking_bookings
+        BEGIN SELECT RAISE(ABORT, 'booking copy unavailable'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="booking copy unavailable"):
+        ba.purge_old_conversations(conn, now=NOW)
+    assert conn.in_transaction
+    assert ba.get_conversation(conn, pid) == original
+    assert ba.list_bookings(conn) == bookings
+    assert conn.execute("SELECT value FROM caller_work").fetchone()[0] == "keep"
 
 
 def test_purge_keeps_recent_conversations(conn):

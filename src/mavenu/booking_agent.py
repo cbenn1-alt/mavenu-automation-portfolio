@@ -656,27 +656,44 @@ def purge_old_conversations(
     from datetime import timedelta
 
     cutoff = (_now_or(now) - timedelta(days=retention_days)).isoformat(timespec="seconds")
-    ids = [
-        r["id"]
-        for r in conn.execute(
-            """
-            SELECT id FROM booking_conversations
-            WHERE state IN ('booked', 'handoff') AND updated_at < ?
-            """,
-            (cutoff,),
-        ).fetchall()
-    ]
-    turns = slots = 0
-    for cid in ids:
-        cur = conn.execute("DELETE FROM booking_turns WHERE conversation_id = ?", (cid,))
-        turns += cur.rowcount
-        cur = conn.execute(
-            "UPDATE booking_slots SET value_masked = '[purged]' "
-            "WHERE conversation_id = ? AND value_masked != '[purged]'",
-            (cid,),
-        )
-        slots += cur.rowcount
-    conn.commit()
+    conn.execute("SAVEPOINT booking_retention")
+    try:
+        ids = [
+            r["id"]
+            for r in conn.execute(
+                """
+                SELECT id FROM booking_conversations
+                WHERE state IN ('booked', 'handoff') AND updated_at < ?
+                """,
+                (cutoff,),
+            ).fetchall()
+        ]
+        turns = slots = 0
+        for cid in ids:
+            cur = conn.execute("DELETE FROM booking_turns WHERE conversation_id = ?", (cid,))
+            turns += cur.rowcount
+            cur = conn.execute(
+                "UPDATE booking_slots SET value_masked = '[purged]' "
+                "WHERE conversation_id = ? AND value_masked != '[purged]'",
+                (cid,),
+            )
+            slots += cur.rowcount
+            conn.execute(
+                "UPDATE booking_handoffs SET transcript_json = '[]', slots_json = '{}' "
+                "WHERE conversation_id = ? AND (transcript_json != '[]' OR slots_json != '{}')",
+                (cid,),
+            )
+            conn.execute(
+                "UPDATE booking_bookings SET slot_when = '', slots_json = '{}' "
+                "WHERE conversation_id = ? AND (slot_when != '' OR slots_json != '{}')",
+                (cid,),
+            )
+        conn.execute("RELEASE SAVEPOINT booking_retention")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT booking_retention")
+            conn.execute("RELEASE SAVEPOINT booking_retention")
+        raise
     log_system_event(
         "booking_agent.purged",
         {"conversations": len(ids), "turns": turns, "slots": slots},

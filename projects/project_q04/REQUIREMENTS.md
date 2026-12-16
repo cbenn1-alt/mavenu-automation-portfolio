@@ -53,7 +53,10 @@ see EVIDENCE_MATRIX.md).
     (phones, emails, minimized names); raw PII never persisted.
 16. **Retention**: closed conversations lose transcript text and slot
     values after 90 days (`purge_old_conversations`); booking references
-    and handoff metadata are retained.
+    and handoff metadata are retained. The same purge clears copied
+    transcripts and slots in handoff packages and copied slots and window
+    text in booking records. All copies are cleared in one database scope;
+    the purge does not commit unrelated caller-owned work.
 
 ## Non-functional requirements
 
