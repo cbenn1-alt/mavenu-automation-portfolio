@@ -253,3 +253,58 @@ def test_transition_rolls_back_if_audit_insert_fails(conn, outer_transaction):
     if outer_transaction:
         conn.rollback()
         assert list(conn.iterdump()) == original
+
+
+def test_keyed_create_rolls_back_if_key_cannot_be_saved(conn):
+    conn.execute("""
+        CREATE TEMP TRIGGER test_reject_estimate_key
+        BEFORE INSERT ON estimate_idempotency_keys
+        BEGIN
+            SELECT RAISE(ABORT, 'synthetic key persistence failure');
+        END
+    """)
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic key persistence failure"):
+        es.create_with_idempotency(conn, GOOD, idempotency_key="fixture-key", actor="test", now=T0)
+    assert list(conn.iterdump()) == before
+    assert not conn.in_transaction
+    conn.execute("DROP TRIGGER test_reject_estimate_key")
+    first = es.create_with_idempotency(conn, GOOD, idempotency_key="fixture-key", actor="test", now=T0)
+    repeat = es.create_with_idempotency(conn, GOOD, idempotency_key="fixture-key", actor="test", now=T0)
+    assert repeat["body"] == first["body"]
+    assert repeat["replayed"]
+    assert conn.execute("SELECT COUNT(*) FROM estimates").fetchone()[0] == 1
+
+
+def test_concurrent_keyed_creates_replay_the_same_draft(conn, settings):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    start = Barrier(2)
+
+    def request():
+        with sqlite3.connect(settings.db_path, timeout=5) as client:
+            client.row_factory = sqlite3.Row
+            start.wait(timeout=5)
+            return es.create_with_idempotency(
+                client, GOOD, idempotency_key="shared-fixture", actor="test", now=T0,
+            )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        attempts = [pool.submit(request), pool.submit(request)]
+        first, second = [attempt.result(timeout=10) for attempt in attempts]
+    assert first["body"] == second["body"]
+    assert sorted([first["replayed"], second["replayed"]]) == [False, True]
+    for table in ("estimates", "estimate_events", "estimate_idempotency_keys"):
+        assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 1
+
+
+def test_keyed_creation_leaves_caller_in_control(conn):
+    before = list(conn.iterdump())
+    conn.execute("BEGIN")
+    first = es.create_with_idempotency(conn, GOOD, idempotency_key="nested", now=T0)
+    second = es.create_with_idempotency(conn, GOOD, idempotency_key="nested", now=T0)
+    assert first["body"] == second["body"] and second["replayed"]
+    assert conn.in_transaction
+    conn.rollback()
+    assert list(conn.iterdump()) == before

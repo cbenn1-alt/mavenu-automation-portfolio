@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Optional
 
@@ -223,6 +224,41 @@ def create_estimate(
     now: Optional[datetime] = None,
 ) -> dict:
     """Create an estimate in ``draft``. Raises ValidationError on bad input."""
+    with _estimate_creation(conn):
+        estimate, event = _insert_draft_estimate(conn, raw, actor=actor, now=now)
+    _log_estimate_event(*event)
+    return estimate
+
+
+@contextmanager
+def _estimate_creation(conn: sqlite3.Connection):
+    nested = conn.in_transaction
+    # A standalone writer locks before looking up the key. This lets a
+    # concurrent retry see the committed response instead of racing to insert.
+    conn.execute("SAVEPOINT estimate_creation" if nested else "BEGIN IMMEDIATE")
+    try:
+        yield
+        if nested:
+            conn.execute("RELEASE SAVEPOINT estimate_creation")
+        else:
+            conn.commit()
+    except BaseException:
+        if conn.in_transaction:
+            if nested:
+                conn.execute("ROLLBACK TO SAVEPOINT estimate_creation")
+                conn.execute("RELEASE SAVEPOINT estimate_creation")
+            else:
+                conn.rollback()
+        raise
+
+
+def _insert_draft_estimate(
+    conn: sqlite3.Connection,
+    raw: Mapping[str, Any],
+    *,
+    actor: str = "api",
+    now: Optional[datetime] = None,
+):
     cleaned = normalize_estimate(raw)  # raises; nothing stored
     now_iso = _now_or(now).isoformat()
     cur = conn.execute(
@@ -240,16 +276,17 @@ def create_estimate(
     estimate_id = cur.lastrowid
     public_id = f"EST-{estimate_id:06d}"
     conn.execute("UPDATE estimates SET public_id = ? WHERE id = ?", (public_id, estimate_id))
-    conn.commit()
-    _record_estimate_event(
-        conn, estimate_id, public_id, "estimate.created", actor,
-        to_state="draft",
-        detail={"customer_name": cleaned["customer_name"],
-                "service_type": cleaned["service_type"],
-                "amount_cents": cleaned["amount_cents"]},
-        created=now_iso,
+    detail = {
+        "customer_name": cleaned["customer_name"],
+        "service_type": cleaned["service_type"],
+        "amount_cents": cleaned["amount_cents"],
+    }
+    event_id = _insert_estimate_event(
+        conn, estimate_id, "estimate.created", actor, None, "draft", detail, now_iso,
     )
-    return get_estimate(conn, public_id)
+    return get_estimate(conn, public_id), (
+        event_id, estimate_id, public_id, "estimate.created", actor, None, "draft", detail, now_iso,
+    )
 
 
 def get_estimate_by_id(conn: sqlite3.Connection, estimate_id: int) -> Optional[dict]:
@@ -374,7 +411,6 @@ def _get_idempotency(conn: sqlite3.Connection, key: str, ttl_hours: int) -> Opti
     created = _parse_ts(row["created_at"])
     if _now_or(None) - created > timedelta(hours=ttl_hours):
         conn.execute("DELETE FROM estimate_idempotency_keys WHERE key = ?", (key,))
-        conn.commit()
         return None
     return {
         "status": row["response_status"],
@@ -386,13 +422,12 @@ def _get_idempotency(conn: sqlite3.Connection, key: str, ttl_hours: int) -> Opti
 def _store_idempotency(conn: sqlite3.Connection, key: str, status: int, body: dict) -> None:
     conn.execute(
         """
-        INSERT OR REPLACE INTO estimate_idempotency_keys
+        INSERT INTO estimate_idempotency_keys
             (key, response_status, response_body, created_at)
         VALUES (?, ?, ?, ?)
         """,
         (key, status, json.dumps(body, sort_keys=True), utcnow_iso()),
     )
-    conn.commit()
 
 
 def create_with_idempotency(
@@ -405,14 +440,19 @@ def create_with_idempotency(
 ) -> dict:
     """Idempotent estimate creation: a repeated key replays the original
     response without creating a duplicate estimate."""
-    if idempotency_key:
+    if not idempotency_key:
+        estimate = create_estimate(conn, raw, **kwargs)
+        body = {"public_id": estimate["public_id"], "state": estimate["state"]}
+        return {"status": 201, "body": body, "replayed": False}
+
+    with _estimate_creation(conn):
         hit = _get_idempotency(conn, idempotency_key, ttl_hours)
         if hit is not None:
             return hit
-    estimate = create_estimate(conn, raw, **kwargs)
-    body = {"public_id": estimate["public_id"], "state": estimate["state"]}
-    if idempotency_key:
+        estimate, event = _insert_draft_estimate(conn, raw, **kwargs)
+        body = {"public_id": estimate["public_id"], "state": estimate["state"]}
         _store_idempotency(conn, idempotency_key, 201, body)
+    _log_estimate_event(*event)
     return {"status": 201, "body": body, "replayed": False}
 
 

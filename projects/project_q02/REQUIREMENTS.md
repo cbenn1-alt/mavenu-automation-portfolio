@@ -15,7 +15,8 @@ with an outbox queue — it does not send real messages.
 - FR-1.2 Public IDs are sequential (`EST-000001`…); new estimates start
   in `draft`.
 - FR-1.3 Client `Idempotency-Key` replay (header or form field) returns
-  the original create response without a duplicate record.
+  the original create response without a duplicate record. The draft,
+  audit entry, and replay response are saved together.
 
 ### FR-2 Lifecycle state machine
 - FR-2.1 States: `draft → sent → viewed → followed_up → accepted |
