@@ -56,10 +56,12 @@ with an outbox queue — it does not send real messages.
   `est:<estimate_id>:step:<step_index>` (UNIQUE). Scheduler replays queue
   nothing new — zero duplicates across 1,001 runs, tested.
 - FR-5.3 Stop rules: accepted, declined, expired, unsubscribed, and draft
-  estimates are never queued.
+  estimates are never queued. These conditions are checked again immediately
+  before each step is written.
 - FR-5.4 The estimate moves to `followed_up` on its first queued step
   (`followup_count`, `last_followup_at` stamped); later steps increment
-  the count without changing state.
+  the count without changing state. Each step saves the outbox row, estimate
+  update, and database audit entry together.
 - FR-5.5 A template that fails render-time validation is skipped
   fail-closed: an `estimate.followup_skipped` event is recorded, no outbox
   row is written, the estimate is untouched.

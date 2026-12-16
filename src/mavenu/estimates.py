@@ -224,29 +224,28 @@ def create_estimate(
     now: Optional[datetime] = None,
 ) -> dict:
     """Create an estimate in ``draft``. Raises ValidationError on bad input."""
-    with _estimate_creation(conn):
+    with _estimate_write(conn):
         estimate, event = _insert_draft_estimate(conn, raw, actor=actor, now=now)
     _log_estimate_event(*event)
     return estimate
 
 
 @contextmanager
-def _estimate_creation(conn: sqlite3.Connection):
+def _estimate_write(conn: sqlite3.Connection):
     nested = conn.in_transaction
-    # A standalone writer locks before looking up the key. This lets a
-    # concurrent retry see the committed response instead of racing to insert.
-    conn.execute("SAVEPOINT estimate_creation" if nested else "BEGIN IMMEDIATE")
+    # Serialize standalone writers before they read state or a replay key.
+    conn.execute("SAVEPOINT estimate_write" if nested else "BEGIN IMMEDIATE")
     try:
         yield
         if nested:
-            conn.execute("RELEASE SAVEPOINT estimate_creation")
+            conn.execute("RELEASE SAVEPOINT estimate_write")
         else:
             conn.commit()
     except BaseException:
         if conn.in_transaction:
             if nested:
-                conn.execute("ROLLBACK TO SAVEPOINT estimate_creation")
-                conn.execute("RELEASE SAVEPOINT estimate_creation")
+                conn.execute("ROLLBACK TO SAVEPOINT estimate_write")
+                conn.execute("RELEASE SAVEPOINT estimate_write")
             else:
                 conn.rollback()
         raise
@@ -445,7 +444,7 @@ def create_with_idempotency(
         body = {"public_id": estimate["public_id"], "state": estimate["state"]}
         return {"status": 201, "body": body, "replayed": False}
 
-    with _estimate_creation(conn):
+    with _estimate_write(conn):
         hit = _get_idempotency(conn, idempotency_key, ttl_hours)
         if hit is not None:
             return hit
