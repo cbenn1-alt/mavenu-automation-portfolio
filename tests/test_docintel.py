@@ -4,6 +4,7 @@ All data is synthetic. Amounts are invented; names are fictional stand-ins.
 Extraction here is deterministic and rule-based — no model, no black box.
 """
 import json
+import sqlite3
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -368,6 +369,33 @@ def test_extract_twice_rejected(conn):
     extract_document(conn, "DOC-TXT-001", actor="test", now=NOW)
     with pytest.raises(ValueError, match="only 'ingested' documents"):
         extract_document(conn, "DOC-TXT-001", actor="test", now=NOW)
+
+
+def test_late_extraction_write_failure_rolls_back_one_document(conn):
+    doc_id = "DOC-TXT-001"
+    ingest_text(conn, doc_id, "invoice", "Vendor: Acme Test Co\n", now=NOW)
+    conn.execute("CREATE TABLE caller_work (note TEXT)")
+    conn.execute("INSERT INTO caller_work VALUES ('keep me')")
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_final_audit BEFORE INSERT ON docintel_doc_events
+        WHEN NEW.from_state = 'ingested'
+        BEGIN SELECT RAISE(ABORT, 'document audit unavailable'); END
+    """)
+    before = get_document(conn, doc_id)
+    with pytest.raises(sqlite3.IntegrityError, match="document audit unavailable"):
+        extract_document(conn, doc_id, now=NOW)
+    assert conn.in_transaction
+    assert get_document(conn, doc_id) == before
+    assert not list_exceptions(conn)
+    assert conn.execute("SELECT COUNT(*) FROM docintel_exception_events").fetchone()[0] == 0
+    assert conn.execute("SELECT note FROM caller_work").fetchone()[0] == "keep me"
+    conn.execute("DROP TRIGGER fail_final_audit")
+    assert extract_document(conn, doc_id, now=NOW)["state"] == "needs_review"
+    assert list_exceptions(conn)
+    conn.rollback()
+    assert get_document(conn, doc_id) == before
+    assert not list_exceptions(conn)
+    assert conn.execute("SELECT COUNT(*) FROM caller_work").fetchone()[0] == 0
 
 
 def test_extract_unknown_doc_id(conn):

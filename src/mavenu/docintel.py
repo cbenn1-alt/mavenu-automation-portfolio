@@ -30,6 +30,7 @@ import io
 import json
 import sqlite3
 import sys
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Mapping, Optional
@@ -447,6 +448,20 @@ def _set_doc_state(
     )
 
 
+@contextmanager
+def _document_write(conn: sqlite3.Connection):
+    """Keep a document mutation and its audit rows in the same write scope."""
+    conn.execute("SAVEPOINT docintel_document_write")
+    try:
+        yield
+        conn.execute("RELEASE SAVEPOINT docintel_document_write")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT docintel_document_write")
+            conn.execute("RELEASE SAVEPOINT docintel_document_write")
+        raise
+
+
 def extract_document(
     conn: sqlite3.Connection,
     doc_id: str,
@@ -462,43 +477,43 @@ def extract_document(
     would wipe human corrections. Raises KeyError for an unknown doc_id
     and ValueError when the document is not in 'ingested' state."""
     moment = _now_or(now)
-    row = conn.execute(
-        "SELECT * FROM docintel_documents WHERE doc_id = ?", (doc_id,)
-    ).fetchone()
-    if row is None:
-        raise KeyError(f"No document with doc_id {doc_id!r}.")
-    if row["state"] != "ingested":
-        raise ValueError(
-            f"Document {doc_id!r} is in state {row['state']!r}; only "
-            "'ingested' documents can be extracted."
+    with _document_write(conn):
+        row = conn.execute(
+            "SELECT * FROM docintel_documents WHERE doc_id = ?", (doc_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"No document with doc_id {doc_id!r}.")
+        if row["state"] != "ingested":
+            raise ValueError(
+                f"Document {doc_id!r} is in state {row['state']!r}; only "
+                "'ingested' documents can be extracted."
+            )
+        extracted = extract_fields(row["doc_type"], row["source_text"])
+        failures = validate_document(
+            row["doc_type"], extracted, today=moment.date()
         )
-    extracted = extract_fields(row["doc_type"], row["source_text"])
-    failures = validate_document(
-        row["doc_type"], extracted, today=moment.date()
-    )
-    _store_fields(conn, row["id"], extracted, moment, actor)
-    exceptions_raised = _raise_extraction_exceptions(
-        conn, row, extracted, failures, moment, actor
-    )
-    extracted_count = sum(1 for f in extracted.values() if f is not None)
-    missing_count = len(extracted) - extracted_count
-    proposed_count = sum(
-        1 for f in extracted.values()
-        if f is not None and f.confidence < ACCEPT_THRESHOLD
-    )
-    doc_conf = document_confidence(extracted)
-    needs_review = (
-        proposed_count > 0 or missing_count > 0 or bool(failures)
-    )
-    to_state = "needs_review" if needs_review else "accepted"
-    conn.execute(
-        "UPDATE docintel_documents SET doc_confidence = ? WHERE id = ?",
-        (str(doc_conf) if doc_conf is not None else None, row["id"]),
-    )
-    _set_doc_state(conn, row, to_state, actor,
-                   "extraction complete" if not needs_review else
-                   "extraction complete; human review required", moment)
-    conn.commit()
+        _store_fields(conn, row["id"], extracted, moment, actor)
+        exceptions_raised = _raise_extraction_exceptions(
+            conn, row, extracted, failures, moment, actor
+        )
+        extracted_count = sum(1 for f in extracted.values() if f is not None)
+        missing_count = len(extracted) - extracted_count
+        proposed_count = sum(
+            1 for f in extracted.values()
+            if f is not None and f.confidence < ACCEPT_THRESHOLD
+        )
+        doc_conf = document_confidence(extracted)
+        needs_review = (
+            proposed_count > 0 or missing_count > 0 or bool(failures)
+        )
+        to_state = "needs_review" if needs_review else "accepted"
+        conn.execute(
+            "UPDATE docintel_documents SET doc_confidence = ? WHERE id = ?",
+            (str(doc_conf) if doc_conf is not None else None, row["id"]),
+        )
+        _set_doc_state(conn, row, to_state, actor,
+                       "extraction complete" if not needs_review else
+                       "extraction complete; human review required", moment)
     _log(actor, "docintel.extract", {
         "doc_id": doc_id, "state": to_state,
         "extracted": extracted_count, "missing": missing_count,

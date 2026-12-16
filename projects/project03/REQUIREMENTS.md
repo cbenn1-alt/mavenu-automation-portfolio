@@ -39,7 +39,7 @@ Ingest business documents (invoices, receipts, contracts), extract their key fie
 | NFR-02 | SQLite via the shared `mavenu.db` helpers; parameterized SQL only — no string-built queries | Done |
 | NFR-03 | Money math uses `Decimal` end-to-end; `value_cents` is an integer; totals never use floats | Done |
 | NFR-04 | Input validation at every boundary: `doc_id`/`doc_type` sanitised (formula-injection guard), payload shape checked, confidence clamped to `[0, 1]` | Done |
-| NFR-05 | Every state change is audit-logged (document events, field events, exception events) with actor and timestamp | Done |
+| NFR-05 | Every state change is audit-logged (document events, field events, exception events) with actor and timestamp. For a single document extraction, fields, confidence, state, exceptions, and database audit records are persisted together; failure leaves the document retryable and does not commit a caller transaction. | Done |
 | NFR-06 | Migration `021_docintel` is reversible: the down-step drops all seven tables and is exercised by test | Done |
 | NFR-07 | Synthetic data only — no real documents, no real PII, no external service calls | Done |
 
