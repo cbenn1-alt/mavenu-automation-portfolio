@@ -4427,9 +4427,9 @@ and the period is recomputed — every change is logged here with a reason.</p>
         try:
             try:
                 location_id = kpi_service.register_location(
-                    conn, str(data.get("code", "")), str(data.get("name", "")),
-                    data.get("schema_map") or {},
-                    schema_version=str(data.get("schema_version", "v1")),
+                    conn, data.get("code", ""), data.get("name", ""),
+                    data.get("schema_map", {}),
+                    schema_version=data.get("schema_version", "v1"),
                     actor=str(data.get("actor") or "api"))
             except (ValueError, kpi_service.KpiPipelineError) as exc:
                 return self._q07_error(exc)
