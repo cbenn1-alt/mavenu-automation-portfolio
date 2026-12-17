@@ -50,3 +50,6 @@ Ingest business documents (invoices, receipts, contracts), extract their key fie
 3. No below-threshold field can reach `accepted` without a human action; the test suite proves it (proposed fields stay proposed after extraction).
 4. Migration down-step removes all seven `docintel_*` tables and is exercised by test.
 5. Live smoke test: real HTTP upload → extract → accepted document, hub and P03 pages render 200.
+
+The browser keeps the submitted correction in a same-field retry form when
+value validation rejects it. A locked or missing field does not offer a retry.

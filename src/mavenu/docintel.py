@@ -712,6 +712,10 @@ def _recompute_doc_state(
     return current["state"]
 
 
+class CorrectedValueRejected(ValueError):
+    """The chosen field can be corrected, but its new value is invalid."""
+
+
 def review_field(
     conn: sqlite3.Connection,
     doc_id: str,
@@ -789,7 +793,7 @@ def review_field(
                     doc["doc_type"], field_name, corrected_value
                 )
             except ValueError as exc:
-                raise ValueError(f"Corrected value rejected: {exc}") from exc
+                raise CorrectedValueRejected(f"Corrected value rejected: {exc}") from exc
             new_status, corrected = "accepted", 1
             detail = f"corrected to {new_value!r}"
         else:  # reject
