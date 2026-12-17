@@ -494,15 +494,23 @@ def _raise_alert(
 
 def resolve_alert(conn: sqlite3.Connection, alert_id: int,
                   actor: str, clock: Callable[[], str] = utcnow_iso) -> None:
-    cur = conn.execute(
-        "UPDATE kpi_alerts SET resolved_at = ?, resolved_by = ? "
-        "WHERE id = ? AND resolved_at IS NULL",
-        (clock(), actor, alert_id),
-    )
-    if cur.rowcount == 0:
-        raise KpiPipelineError(f"Alert {alert_id} not found or already resolved")
-    _record_event(conn, "alert", alert_id, "alert.resolved", actor, {}, clock)
-    conn.commit()
+    """Resolve the alert and record its audit without committing caller work."""
+    conn.execute("SAVEPOINT kpi_alert_resolution")
+    try:
+        cur = conn.execute(
+            "UPDATE kpi_alerts SET resolved_at = ?, resolved_by = ? "
+            "WHERE id = ? AND resolved_at IS NULL",
+            (clock(), actor, alert_id),
+        )
+        if cur.rowcount == 0:
+            raise KpiPipelineError(f"Alert {alert_id} not found or already resolved")
+        _record_event(conn, "alert", alert_id, "alert.resolved", actor, {}, clock)
+        conn.execute("RELEASE SAVEPOINT kpi_alert_resolution")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT kpi_alert_resolution")
+            conn.execute("RELEASE SAVEPOINT kpi_alert_resolution")
+        raise
 
 
 # ---------------------------------------------------------------------------

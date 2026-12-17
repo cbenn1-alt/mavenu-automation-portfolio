@@ -59,3 +59,7 @@ Reusing a location's existing schema version is idempotent only when the
 canonical-to-source mapping is unchanged. Use a new version for a new
 mapping. A failed map or audit write cannot leave partial registration or
 commit unrelated caller work.
+
+Resolving an alert changes its status and records the resolution audit together.
+A repeated resolution is rejected without adding an audit event, and resolution
+does not commit unrelated caller-owned work.
