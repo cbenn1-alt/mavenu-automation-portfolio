@@ -164,3 +164,56 @@ def test_form_override_flow(app):
     assert s == 303, (s, headers)
     s, _, body = _get(app, "/project_q09/overrides")
     assert b"Dispatcher overrule with a written reason" in body
+
+
+@pytest.mark.parametrize(("options", "fields"), [
+    ({"n_jobs": 2.5}, {"n_jobs"}),
+    ({"n_techs": True, "n_jobs": 501}, {"n_techs", "n_jobs"}),
+    ({"n_techs": 51, "n_jobs": 0}, {"n_techs", "n_jobs"}),
+    ({"n_jobs": "12", "seed": None}, {"n_jobs", "seed"}),
+    ({"seed": 10**56}, {"seed"}),
+])
+def test_invalid_seed_options_leave_no_fixtures(app, options, fields):
+    status, _, body = _post(app, "/api/dispatch/seed", options)
+    assert status == 422
+    assert set(json.loads(body)["error"]["fields"]) == fields
+    for route, key in (("techs", "techs"), ("jobs", "jobs")):
+        assert json.loads(_get(app, f"/api/dispatch/{route}")[2])[key] == []
+
+
+def test_seed_form_shows_range_errors_and_keeps_blank_defaults(app):
+    def submit(body):
+        return wsgi_call(app, "POST", "/project_q09/seed", body=body,
+                         content_type="application/x-www-form-urlencoded")
+
+    status, _, body = submit(b"seed=7&n_techs=51&n_jobs=2.5")
+    assert status == 422 and b"n_jobs" in body
+    status, _, body = submit(b"seed=7&n_techs=51&n_jobs=2")
+    assert status == 422 and b"n_techs" in body
+    assert json.loads(_get(app, "/api/dispatch/jobs")[2])["jobs"] == []
+    assert submit(b"seed=&n_techs=&n_jobs=")[0] == 303
+    assert len(json.loads(_get(app, "/api/dispatch/techs")[2])["techs"]) == 6
+    assert len(json.loads(_get(app, "/api/dispatch/jobs")[2])["jobs"]) == 24
+
+
+@pytest.mark.parametrize(("options", "fields"), [
+    ({"max_passes": 1.5, "lateness_weight": "0.5"}, {"max_passes", "lateness_weight"}),
+    ({"max_passes": True, "lateness_weight": False}, {"max_passes", "lateness_weight"}),
+    ({"max_passes": -1, "lateness_weight": -0.5}, {"max_passes", "lateness_weight"}),
+    ({"max_passes": None}, {"max_passes"}),
+    ({"lateness_weight": float("inf")}, {"lateness_weight"}),
+    ({"lateness_weight": float("nan")}, {"lateness_weight"}),
+])
+def test_invalid_solver_options_leave_no_run(app, options, fields):
+    _post(app, "/api/dispatch/seed", {"n_techs": 2, "n_jobs": 4})
+    status, _, body = _post(app, "/api/dispatch/run", options)
+    assert status == 422
+    assert set(json.loads(body)["error"]["fields"]) == fields
+    conn = app._conn()
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM dispatch_runs").fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT COUNT(*) FROM dispatch_events WHERE event_type = 'run.completed'"
+        ).fetchone()[0] == 0
+    finally:
+        conn.close()

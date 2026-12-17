@@ -22,6 +22,11 @@ Dispatchers/owners at 3–15-tech home-service operations.
      current load (pre-existing commitments that block shift time).
    - Strict server-side validation at every boundary; invalid input is
      rejected with field errors, never coerced silently.
+   - Demo seeding requires an integer seed that fits the generated IDs,
+     1–50 technicians and 1–500 jobs. JSON counts must be integers.
+     The solver API accepts a finite, non-negative numerical lateness
+     weight and a non-negative integer pass count (0 = greedy only).
+     Invalid settings return field errors before fixtures or a run are written.
 2. **Assignment engine.** Greedy construction + local-improvement
    heuristic behind a replaceable `DispatchPolicy` protocol, with a
    documented objective: minimize `travel_minutes + lateness_weight ×
