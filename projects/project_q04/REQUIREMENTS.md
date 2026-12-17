@@ -50,7 +50,9 @@ see EVIDENCE_MATRIX.md).
 11. **Confirm semantics**: "yes" books; "no" hands off (`slot_declined`);
     an unparseable answer hands off (`low_confidence`).
 12. **Terminal states**: `booked` and `handoff` accept no further turns
-    (409 Conflict on the API, ValueError in the service layer).
+    (409 Conflict on the API, ValueError in the service layer). A follow-up
+    on a booked conversation repeats the instructions to contact the business
+    directly. It never changes the booking or adds a transcript turn.
 13. **Transcript completeness**: every agent and caller turn is logged
     with a gapless per-conversation index and a decision log
     (`state_before`, `state_after`, `action`, `confidence`, masked

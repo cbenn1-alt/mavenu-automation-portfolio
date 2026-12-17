@@ -418,12 +418,20 @@ def send_turn(
     return reply
 
 
+_BOOKED_FOLLOWUP = (
+    "This conversation is closed. Contact the business directly "
+    "if you need to make a change."
+)
+
+
 def _send_turn(conn, public_id, text, now, adapter, policy) -> dict[str, Any]:
     adapter = adapter or DemoBookingAdapter()
     manager = DialogueManager(policy)
     conversation = _get_conversation(conn, public_id)
     state = conversation["state"]
-    if state in (BOOKED, HANDOFF):
+    if state == BOOKED:
+        raise ValueError(f"conversation {public_id} is already {state}. {_BOOKED_FOLLOWUP}")
+    if state == HANDOFF:
         raise ValueError(f"conversation {public_id} is already {state}")
 
     text = (text or "").strip()
@@ -622,8 +630,7 @@ def _complete_booking(
         state=BOOKED,
         agent_message=(
             f"You're booked! Your confirmation reference is {ref}. "
-            "This conversation is closed. Contact the business directly "
-            "if you need to make a change."
+            f"{_BOOKED_FOLLOWUP}"
         ),
         confidence=result.confidence,
         action="book",

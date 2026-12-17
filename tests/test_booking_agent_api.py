@@ -450,3 +450,19 @@ async function scenario(expectedStatus, nextStatus, response, message, timesOut 
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     subprocess.run([node, "-e", harness, str(hid)], input=script, text=True, check=True, timeout=10)
+
+
+def test_terminal_booking_changes_return_shared_guidance_without_mutation(app, conn):
+    pid = _start(app)["public_id"]
+    path = f"/api/booking-agent/conversations/{pid}/turns"
+    for text in HAPPY:
+        status, _, body = _post(app, path, {"text": text})
+        assert status == 200
+    guidance = "This conversation is closed. Contact the business directly if you need to make a change."
+    assert json.loads(body)["agent_message"].endswith(guidance)
+    before = list(conn.iterdump())
+    for text in ("Can I cancel?", "Can I reschedule?"):
+        status, _, body = _post(app, path, {"text": text})
+        assert status == 409
+        assert json.loads(body)["error"]["message"].endswith(guidance)
+        assert list(conn.iterdump()) == before
