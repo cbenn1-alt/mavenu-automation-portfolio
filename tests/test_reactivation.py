@@ -734,3 +734,52 @@ def test_job_and_audit_roll_back_together_without_committing_the_caller(conn, mo
     assert add_job(conn, cid, "2026-10-01T00:00:00Z", 12501)["amount_cents"] == 12501
     assert len(rx.customer_jobs(conn, cid)) == 1
     assert [row["event_type"] for row in rx.customer_events(conn, cid)].count("job.recorded") == 1
+
+
+def test_customer_creation_serializes_ids_and_records_both_audits(conn, settings):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from mavenu.db import get_connection
+
+    start = Barrier(2)
+
+    def create(label):
+        writer = get_connection(settings.db_path)
+        try:
+            start.wait(timeout=5)
+            return make_customer(writer, label)
+        finally:
+            writer.close()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        customers = list(pool.map(create, ["Synthetic North", "Synthetic South"]))
+    assert {row["public_id"] for row in customers} == {"CUS-000001", "CUS-000002"}
+    assert len(rx.list_customers(conn)) == 2
+    for customer in customers:
+        assert [row["event_type"] for row in rx.customer_events(conn, customer["id"])] == [
+            "customer.created"
+        ]
+
+
+def test_customer_creation_rolls_back_id_and_audit_and_preserves_caller(conn, monkeypatch):
+    import sqlite3
+
+    def unavailable(*args, **kwargs):
+        raise sqlite3.OperationalError("synthetic create audit unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rx, "_insert_event", unavailable)
+        with pytest.raises(sqlite3.OperationalError, match="synthetic create audit unavailable"):
+            make_customer(conn)
+    assert rx.list_customers(conn) == []
+    assert not conn.in_transaction
+
+    conn.execute("BEGIN")
+    pending = make_customer(conn)
+    assert pending["public_id"] == "CUS-000001"
+    assert conn.in_transaction
+    conn.rollback()
+    assert rx.list_customers(conn) == []
+    assert rx.customer_events(conn, pending["id"]) == []
+    assert make_customer(conn)["public_id"] == "CUS-000001"
