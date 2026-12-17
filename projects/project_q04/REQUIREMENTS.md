@@ -100,3 +100,13 @@ their original text; the booking confirmation rules do not change.
 A caller turn accepts up to 2,000 characters of text. Oversized turns are
 rejected before changing conversation state or storing a transcript entry,
 so a shorter submission can continue the same conversation.
+
+### Synthetic chat page submission behavior
+
+The chat page permits one pending turn per page and appends a caller message only
+after a successful reply. A structured HTTP 422 validation rejection leaves the
+draft available for correction. A missing, malformed, or otherwise unconfirmed
+result stops that page and asks the operator to check the outcome before retrying;
+the page never automatically resubmits. Reloading starts a new demo conversation,
+not a replay or resume. This is not server-side idempotency, cross-tab protection,
+or proof that a request with a lost response was not committed.

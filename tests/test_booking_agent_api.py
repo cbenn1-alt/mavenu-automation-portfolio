@@ -179,3 +179,88 @@ def test_booking_turn_above_limit_leaves_session_unchanged(app):
     assert _get(app, detail_path) == before
     status, _, _ = _post(app, detail_path + "/turns", {"text": base[:MAX_CALLER_TURN_LENGTH]})
     assert status == 200
+
+
+def test_browser_chat_serializes_turns_and_stops_on_unknown_outcome(app):
+    import re
+    import shutil
+    import subprocess
+
+    import pytest
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is needed to execute the emitted demo script")
+    status, _, page = _get(app, "/project_q04")
+    assert status == 200
+    if isinstance(page, bytes):
+        page = page.decode()
+    scripts = re.findall(r"<script>(.*?)</script>", page, re.S)
+    script = next(script for script in scripts if "async function sendTurn" in script)
+    harness = r"""
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+class Element {
+  constructor() { this.children = []; this.style = {}; this.value = ""; }
+  appendChild(element) { this.children.push(element); }
+  scrollIntoView() {}
+  focus() {}
+}
+const elements = new Map();
+const document = {
+  createElement() { return new Element(); },
+  getElementById(id) {
+    if (!elements.has(id)) elements.set(id, new Element());
+    return elements.get(id);
+  },
+};
+const requests = [];
+const fetch = (url, options) => new Promise((resolve, reject) => {
+  requests.push({url, options, resolve, reject});
+});
+const ctx = vm.createContext({document, fetch});
+const response = (request, status, body) =>
+  request.resolve({status, ok: status < 300, json: async () => body});
+const greeting = {public_id: "CONV-000001", agent_message: "Hello", state: "service", handoff: false};
+(async () => {
+  const start = vm.runInContext(require("node:fs").readFileSync(0, "utf8"), ctx);
+  response(requests[0], 201, greeting);
+  await start;
+  const input = document.getElementById("chatinput");
+  const send = document.getElementById("chatsend");
+  const transcript = document.getElementById("chat");
+  const notice = document.getElementById("chatstatus");
+  const submit = () => ctx.sendTurn({preventDefault() {}});
+  input.value = "I need HVAC";
+  const first = submit();
+  assert.equal(send.disabled, true);
+  await submit();
+  assert.equal(requests.length, 2);
+  assert.equal(JSON.parse(requests[1].options.body).text, "I need HVAC");
+  response(requests[1], 422, {error: {message: "Please shorten your reply."}});
+  await first;
+  assert.equal(input.value, "I need HVAC");
+  assert.equal(transcript.children.length, 1);
+  assert.equal(send.disabled, false);
+  assert.match(notice.textContent, /shorten/);
+
+  const second = submit();
+  response(requests[2], 200, {agent_message: "What is your ZIP?", state: "location", handoff: false});
+  await second;
+  assert.equal(input.value, "");
+  assert.equal(transcript.children.length, 3);
+  assert.equal(send.disabled, false);
+
+  input.value = "58102";
+  const last = submit();
+  requests[3].reject(new Error("controlled demo connection interruption"));
+  await last;
+  assert.equal(input.value, "58102");
+  assert.equal(transcript.children.length, 3);
+  assert.equal(send.disabled, true);
+  assert.match(notice.textContent, /outcome is unknown/);
+  await submit();
+  assert.equal(requests.length, 4);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    subprocess.run([node, "-e", harness], input=script, text=True, check=True, timeout=10)
