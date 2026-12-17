@@ -687,7 +687,7 @@ def _recompute_doc_state(
 ) -> str:
     """After a field review or an exception resolution, move a needs_review
     document to accepted when every spec field is accepted AND no
-    validation_failed exception is still open — and only then. A document
+    validation_failed exception is open or investigating — and only then. A document
     whose validation exception was resolved directly by a human (without
     correcting the field) is accepted on that human's authority: the
     resolution is actor-stamped in the audit trail, and the field value
@@ -708,10 +708,10 @@ def _recompute_doc_state(
             (current["id"],),
         ).fetchall()
     ]
-    open_validation = conn.execute(
+    unresolved_validation = conn.execute(
         """
         SELECT COUNT(*) AS c FROM docintel_exceptions
-        WHERE ref_public_id = ? AND kind = 'validation_failed' AND state = 'open'
+        WHERE ref_public_id = ? AND kind = 'validation_failed' AND state IN ('open', 'investigating')
         """,
         (current["doc_id"],),
     ).fetchone()["c"]
@@ -719,7 +719,7 @@ def _recompute_doc_state(
         current["state"] == "needs_review"
         and statuses
         and all(s == "accepted" for s in statuses)
-        and open_validation == 0
+        and unresolved_validation == 0
     ):
         _set_doc_state(conn, current, "accepted", actor,
                        "all fields resolved by human review", moment)
