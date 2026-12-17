@@ -10557,7 +10557,7 @@ is marked <code>suppressed</code>, never sent.</p>
             t, c = r["treated"], r["control"]
             ci = "—" if r["lift_ci95"] is None else f"[{r['lift_ci95'][0]}, {r['lift_ci95'][1]}]"
             report_html = f"""
-<div class="card"><h2>Holdout report — {run_name}</h2>
+<div class="card"><h2>Holdout report — {html.escape(run_name)}</h2>
 <p><strong>{r['label']}</strong></p>
 <table>
 <tr><th>Group</th><th>Total</th><th>Returned</th><th>Return rate</th></tr>
@@ -10581,9 +10581,9 @@ measured campaign result.</strong></p>
 <p><button type="submit">Create split over all scored customers</button></p></form></div>
 <div class="card"><h2>Report</h2>
 <form method="get" action="/project_q03/attribution">
-<label>Run name <input name="run_name" value="{run_name}"></label>
-<label>Window start (ISO) <input name="window_start" value="{window_start}"></label>
-<label>Window end (ISO) <input name="window_end" value="{window_end}"></label>
+<label>Run name <input name="run_name" value="{html.escape(run_name)}"></label>
+<label>Window start (ISO) <input name="window_start" value="{html.escape(window_start)}"></label>
+<label>Window end (ISO) <input name="window_end" value="{html.escape(window_end)}"></label>
 <p><button type="submit">Compute report</button></p></form></div>
 {report_html}"""
         return _html(200, "Q03 — Attribution", body)
