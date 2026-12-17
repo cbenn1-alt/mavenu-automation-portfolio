@@ -10021,8 +10021,9 @@ High-urgency pending: <strong>{s['high_urgency_pending']}</strong></p></div>
         if errors:
             items = "".join(f"<li><strong>{html.escape(str(k))}</strong>: {html.escape(str(v))}</li>" for k, v in errors.items())
             err_html = f'<div class="error-list"><ul>{items}</ul></div>'
+        selected_service = values.get("service", values.get("service_type"))
         options = "".join(
-            f'<option value="{s}" {"selected" if values.get("service_type") == s else ""}>{s}</option>'
+            f'<option value="{s}" {"selected" if selected_service == s else ""}>{s}</option>'
             for s in SERVICES
         )
         key = uuid.uuid4().hex
