@@ -2860,11 +2860,7 @@ enforced in code; illegal moves are rejected.</p>
     def p03_exception_detail(self, exc_id: str):
         conn = self._conn()
         try:
-            excs = di_service.list_exceptions(conn)
-            exc = next((e for e in excs if e["id"] == int(exc_id)), None)
-            if exc is None:
-                raise KeyError(f"No exception with id {exc_id}.")
-            history = di_service.exception_history(conn, exc["id"])
+            exc, history = di_service.exception_detail(conn, exc_id)
         finally:
             conn.close()
         allowed = sorted(EXCEPTION_WORKFLOW.allowed_from(exc["state"]))
@@ -3080,11 +3076,7 @@ accepted + proposed + rejected + missing == fields total
     def api_di_exception_get(self, exc_id: str):
         conn = self._conn()
         try:
-            excs = di_service.list_exceptions(conn)
-            exc = next((e for e in excs if e["id"] == int(exc_id)), None)
-            if exc is None:
-                raise KeyError(f"No exception with id {exc_id}.")
-            history = di_service.exception_history(conn, exc["id"])
+            exc, history = di_service.exception_detail(conn, exc_id)
         finally:
             conn.close()
         return _json(200, {"exception": exc, "history": history})

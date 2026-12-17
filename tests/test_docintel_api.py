@@ -412,3 +412,44 @@ def test_extraction_report_pins_summary_backlog_and_aging_during_review(app, con
         def aging_count(report):
             return sum(bucket["exception_count"] for bucket in report["exception_aging"].values())
         assert aging_count(new) == aging_count(old) - 1
+
+
+@pytest.mark.parametrize("browser", [False, True])
+def test_exception_detail_pins_selected_case_and_audit_during_review(app, conn, monkeypatch, browser):
+    from mavenu import docintel as service
+
+    load(app)
+    exc_id = service.list_exceptions(conn, state="open")[0]["id"]
+    prefix = "/project03/exceptions/" if browser else "/api/docintel/exceptions/"
+    path = prefix + str(exc_id)
+    status, _, baseline = wsgi_call(app, "GET", path)
+    assert status == 200
+    assert wsgi_call(app, "GET", prefix + "424242")[0] == 404
+    assert wsgi_call(app, "GET", prefix + str(2**63))[0] == 404
+    original = service.exception_history
+    committed = False
+
+    def history_after_transition(reader, requested_id):
+        nonlocal committed
+        if not committed:
+            committed = True
+            service.transition_exception(conn, exc_id, "investigating", actor="wal-reviewer", now=NOW)
+        return original(reader, requested_id)
+
+    monkeypatch.setattr(service, "exception_history", history_after_transition)
+    status, _, before = wsgi_call(app, "GET", path)
+    assert status == 200 and committed and before == baseline
+    status, _, after = wsgi_call(app, "GET", path)
+    assert status == 200
+    if browser:
+        assert b'name="to_state" value="investigating"' in before
+        assert b'name="to_state" value="investigating"' not in after
+        assert b'name="to_state" value="resolved"' in after
+        assert b"wal-reviewer" not in before and b"wal-reviewer" in after
+    else:
+        old, new = json.loads(before), json.loads(after)
+        assert old["exception"]["state"] == "open"
+        assert new["exception"]["state"] == "investigating"
+        assert new["history"][:-1] == old["history"]
+        assert new["history"][-1]["actor"] == "wal-reviewer"
+        assert new["history"][-1]["to_state"] == "investigating"

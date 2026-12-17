@@ -1191,6 +1191,20 @@ def list_exceptions(
     return [_exception_dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
+def exception_detail(conn: sqlite3.Connection, exception_id: int | str) -> tuple[dict, list[dict]]:
+    """Read one exception and its history from the same snapshot."""
+    key = int(exception_id)
+    if not 1 <= key <= 2**63 - 1:
+        raise KeyError(f"No exception with id {exception_id}.")
+    with _report_snapshot(conn):
+        row = conn.execute(
+            "SELECT * FROM docintel_exceptions WHERE id = ?", (key,),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"No exception with id {exception_id}.")
+        return _exception_dict(row), exception_history(conn, key)
+
+
 def exception_history(conn: sqlite3.Connection, exception_id: int) -> list[dict]:
     rows = conn.execute(
         """

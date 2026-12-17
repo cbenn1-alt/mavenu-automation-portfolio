@@ -56,3 +56,6 @@ value validation rejects it. A locked or missing field does not offer a retry.
 
 Detail views read fields and audit history in one snapshot. The operator
 browser also reads correction eligibility from the same snapshot.
+
+The selected exception and its audit timeline are read together in both
+operator and JSON detail views.
