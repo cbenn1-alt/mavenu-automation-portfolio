@@ -2384,11 +2384,7 @@ enforced in code; illegal moves are rejected.</p>
     def q05_exception_detail(self, exc_id: str):
         conn = self._conn()
         try:
-            excs = recon_service.list_exceptions(conn)
-            exc = next((e for e in excs if e["id"] == int(exc_id)), None)
-            if exc is None:
-                raise KeyError(f"No exception with id {exc_id}.")
-            history = recon_service.exception_history(conn, exc["id"])
+            exc, history = recon_service.exception_detail(conn, int(exc_id))
         finally:
             conn.close()
         allowed = sorted(EXCEPTION_WORKFLOW.allowed_from(exc["state"]))
@@ -2559,11 +2555,7 @@ outstanding − overpaid == invoiced − matched-paid
     def api_recon_exception_get(self, exc_id: str):
         conn = self._conn()
         try:
-            excs = recon_service.list_exceptions(conn)
-            exc = next((e for e in excs if e["id"] == int(exc_id)), None)
-            if exc is None:
-                raise KeyError(f"No exception with id {exc_id}.")
-            history = recon_service.exception_history(conn, exc["id"])
+            exc, history = recon_service.exception_detail(conn, int(exc_id))
         finally:
             conn.close()
         return _json(200, {"exception": exc, "history": history})

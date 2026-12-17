@@ -22,7 +22,7 @@
 | R14 | Exception aging by age since creation | Implemented, Tested |
 | R15 | Money math in Decimal only; float is never used for amounts; cents conversions are exact regardless of caller Decimal settings; an optional leading dollar sign and correctly grouped thousands separators are supported | Implemented, Tested |
 | R16 | No real financial data anywhere: all fixtures, demos, and amounts are synthetic | Implemented, Tested |
-| R17 | Web UI + JSON API for ingest, match, exception queue, transitions, reports. The combined browser report pins summary, invoice aging, and exception aging to one read snapshot and one reporting clock | Implemented, Tested |
+| R17 | Web UI + JSON API for ingest, match, exception queue, transitions, reports. The combined browser report pins summary, invoice aging, and exception aging to one read snapshot and one reporting clock; exception detail reads the selected case and its audit history from one snapshot | Implemented, Tested |
 
 ## Non-functional requirements
 

@@ -666,6 +666,17 @@ def _report_snapshot(conn: sqlite3.Connection):
         raise
 
 
+def exception_detail(conn: sqlite3.Connection, exception_id: int) -> tuple[dict, list[dict]]:
+    """Read one exception and its audit history from the same snapshot."""
+    with _report_snapshot(conn):
+        row = conn.execute(
+            "SELECT * FROM recon_exceptions WHERE id = ?", (exception_id,)
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"No exception with id {exception_id}.")
+        return _exception_dict(row), exception_history(conn, exception_id)
+
+
 def _invoice_coverage(conn: sqlite3.Connection) -> dict[int, dict]:
     """Per-invoice {amount_cents, paid_cents, invoice_id, due_date}."""
     coverage: dict[int, dict] = {}
