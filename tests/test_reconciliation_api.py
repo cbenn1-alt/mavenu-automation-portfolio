@@ -549,3 +549,23 @@ def test_documented_duplicate_payment_walkthrough(app):
     assert b"<th>Total paid</th><td>60.00 (1)" in reports
     assert b"<th>Matched payments</th><td>60.00" in reports
     assert b"<th>Outstanding</th><td><strong>40.00</strong>" in reports
+
+
+def test_browser_empty_queue_does_not_ask_operator_to_repeat_successful_match(app, conn):
+    invoices = "invoice_id,customer,amount,issued_date,due_date\nI-1,Example,12.34,2026-10-01,2026-10-31\n"
+    payments = "payment_id,invoice_ref,customer,amount,paid_date,note\nP-1,I-1,Example,12.34,2026-10-03,\n"
+    upload = "/api/reconciliation/upload"
+    assert api(app, "POST", upload, {"kind": "invoices", "csv": invoices})[0] == 201
+    assert api(app, "POST", upload, {"kind": "payments", "csv": payments})[0] == 201
+    status, headers, _ = wsgi_call_qs(app, "POST", "/project_q05/run-match",
+                                      content_type="application/x-www-form-urlencoded")
+    assert status == 303 and headers["Location"] == "/project_q05/exceptions"
+    before = list(conn.iterdump())
+    status, _, page = api(app, "GET", headers["Location"])
+    assert status == 200
+    assert b"Queue is empty. Use Reports to verify reconciliation totals." in page
+    assert b"ingest CSVs and run the matcher" not in page
+    assert b'href="/project_q05/reports"' in page
+    assert b"No exceptions match the open filter." in api(app, "GET", headers["Location"], query="state=open")[2]
+    assert reconcile.reconciliation_summary(conn)["matched_payments_cents"] == 1234
+    assert list(conn.iterdump()) == before
