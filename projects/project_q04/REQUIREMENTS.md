@@ -138,3 +138,7 @@ does not cancel or roll back server-side work.
 The same 15-second wait applies to the browser Claim and Resolve controls,
 including a successful response body. If the result cannot be confirmed, refresh
 the queue before acting; the page never retries automatically.
+
+The browser handoff list previews allowlisted service and window labels from
+the saved handoff package. It shows ZIP and contact capture indicators and a
+transcript entry count, not ZIP/contact values or transcript text.
