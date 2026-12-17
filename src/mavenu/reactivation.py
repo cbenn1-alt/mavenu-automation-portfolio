@@ -829,6 +829,25 @@ def send_log(conn: sqlite3.Connection, limit: int = 200) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+@contextmanager
+def _reactivation_read(conn: sqlite3.Connection):
+    conn.execute("SAVEPOINT reactivation_read")
+    try:
+        yield
+        conn.execute("RELEASE SAVEPOINT reactivation_read")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT reactivation_read")
+            conn.execute("RELEASE SAVEPOINT reactivation_read")
+        raise
+
+
+def outbox_detail(conn: sqlite3.Connection) -> tuple[list[dict], list[dict]]:
+    """Read local queue rows and stub attempt records from one snapshot."""
+    with _reactivation_read(conn):
+        return outbox(conn), send_log(conn)
+
+
 def flush_outbox(
     conn: sqlite3.Connection,
     adapter: Optional[MessageAdapter] = None,
@@ -1006,21 +1025,14 @@ def touch_history(conn: sqlite3.Connection, customer_id: int) -> list[dict]:
 
 def customer_detail(conn: sqlite3.Connection, public_id: str) -> Optional[dict]:
     """Read the customer and supporting lists at a single database snapshot."""
-    conn.execute("SAVEPOINT reactivation_customer_read")
-    try:
+    with _reactivation_read(conn):
         customer = get_customer_by_public_id(conn, public_id)
         if customer is not None:
             cid = customer["id"]
             customer["jobs"] = customer_jobs(conn, cid)
             customer["touches"] = touch_history(conn, cid)
             customer["events"] = customer_events(conn, cid)
-        conn.execute("RELEASE SAVEPOINT reactivation_customer_read")
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK TO SAVEPOINT reactivation_customer_read")
-            conn.execute("RELEASE SAVEPOINT reactivation_customer_read")
-        raise
-    return customer
+        return customer
 
 
 def customer_events(conn: sqlite3.Connection, customer_id: int,

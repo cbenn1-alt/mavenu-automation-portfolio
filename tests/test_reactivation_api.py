@@ -435,3 +435,38 @@ def test_job_requires_text_reference_and_representable_timestamp_before_writes(a
     assert status == 201
     assert json.loads(body)["job_ref"] == "JOB-TEXT"
     assert json.loads(body)["job_date"] == valid["job_date"]
+
+
+def test_outbox_matches_attempt_history_when_a_flush_interleaves(app, settings, monkeypatch):
+    from mavenu import reactivation as rx
+    from mavenu.db import get_connection
+
+    _seed_customer(app)
+    assert _post(app, "/api/reactivation/score", {})[0] == 200
+    queued = _json_body(_post(app, "/api/reactivation/winback-run", {}))["queued"]
+    assert len(queued) == 1
+    path = "/api/reactivation/outbox"
+    before = _json_body(_get(app, path))
+    assert [row["status"] for row in before["outbox"]] == ["queued"]
+    assert before["send_log"] == []
+    original = rx.outbox
+    saw_flush = []
+
+    def interleave(reader, **options):
+        rows = original(reader, **options)
+        if not options:
+            writer = get_connection(settings.db_path)
+            try:
+                saw_flush.extend(rx.flush_outbox(writer))
+            finally:
+                writer.close()
+        return rows
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rx, "outbox", interleave)
+        assert _json_body(_get(app, path)) == before
+    assert len(saw_flush) == 1 and saw_flush[0]["status"] == "stub-logged"
+    after = _json_body(_get(app, path))
+    assert [row["status"] for row in after["outbox"]] == ["sent"]
+    assert [row["outbox_id"] for row in after["send_log"]] == [queued[0]["outbox_id"]]
+    assert _get(app, "/project_q03/outbox")[0] == 200

@@ -10500,8 +10500,7 @@ scorer <code>{info['scorer']}</code></p>
     def q03_outbox(self):
         conn = self._conn()
         try:
-            rows = rx_service.outbox(conn)
-            log = rx_service.send_log(conn)
+            rows, log = rx_service.outbox_detail(conn)
         finally:
             conn.close()
         ob = "".join(
@@ -10738,8 +10737,7 @@ every flagged customer, its reason, and the events.</p>
     def api_rx_outbox(self):
         conn = self._conn()
         try:
-            rows = rx_service.outbox(conn)
-            log = rx_service.send_log(conn)
+            rows, log = rx_service.outbox_detail(conn)
         finally:
             conn.close()
         return _json(200, {"outbox": rows, "send_log": log})
