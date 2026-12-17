@@ -337,3 +337,49 @@ def test_dead_letter_page_labels_seeded_reasons_without_mutation(app, conn):
         assert f"<td>{reason}</td><td>{'yes' if replayed else 'no'}</td>".encode() in row
         assert f"<td>{guidance}</td>".encode() in row
     assert list(conn.iterdump()) == before
+
+
+def test_q10_dashboard_counts_and_event_rows_share_one_read_snapshot(app, conn, settings, monkeypatch):
+    from mavenu.db import get_connection
+
+    stamp = "2026-10-23T12:00:00+00:00"
+    key = "demo-dashboard-case"
+    conn.execute(
+        "INSERT INTO webhook_events (public_id,event_id,source,event_type,envelope_json,created_at) "
+        "VALUES ('EVT-000001',?,'demo-form','lead.created','{}',?)",
+        (key, stamp),
+    )
+    conn.execute(
+        "INSERT INTO webhook_lineage (event_id,to_state,created_at) VALUES (?,'queued',?)",
+        (key, stamp),
+    )
+    conn.commit()
+    original = wh.list_events
+    writer = get_connection(settings.db_path)
+    committed = False
+
+    def list_then_record_completion(reader, **kwargs):
+        nonlocal committed
+        events = original(reader, **kwargs)
+        if not committed:
+            committed = True
+            writer.execute(
+                "INSERT INTO webhook_lineage (event_id,from_state,to_state,created_at) "
+                "VALUES (?,'queued','delivered',?)",
+                (key, stamp),
+            )
+            writer.commit()
+        return events
+
+    monkeypatch.setattr(wh, "list_events", list_then_record_completion)
+    try:
+        for state in ("queued", "delivered"):
+            status, _, body = _get(app, "/project_q10")
+            assert status == 200 and committed
+            marker = f"<span class='state'>{state}</span>".encode()
+            counts, recent = body.split(b"<h3>Recent events</h3>", 1)
+            assert marker + b"</td><td>1</td>" in counts
+            assert marker in next(row for row in recent.split(b"</tr>") if b"EVT-000001" in row)
+        assert conn.execute("SELECT COUNT(*) FROM webhook_lineage").fetchone()[0] == 2
+    finally:
+        writer.close()

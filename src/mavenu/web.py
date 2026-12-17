@@ -4602,6 +4602,9 @@ and the period is recomputed — every change is logged here with a reason.</p>
     def q10_page(self):
         conn = self._conn()
         try:
+            # Own this read transaction for the entire operator projection.
+            # A deferred BEGIN pins the first query's snapshot without reserving a writer lock.
+            conn.execute("BEGIN")
             events = wh_service.list_events(conn, limit=25)
             rules = wh_router.list_rules(conn)
             circuits = wh_delivery.endpoint_states(conn)
