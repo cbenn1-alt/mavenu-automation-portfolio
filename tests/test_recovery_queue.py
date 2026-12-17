@@ -452,3 +452,31 @@ def test_call_detail_renders_history_only_in_timeline_and_choices_only_in_form(a
     assert b'<option value="attempted">attempted</option>' in page
     assert b'<option value="lost">lost</option>' in page
     assert json_call(app, "GET", "/api/missed-calls/MC-000001")[2] == before
+
+
+def test_q01_browser_outcome_requires_explicit_selection(app):
+    status, _, _ = json_call(app, "POST", "/api/missed-calls",
+                             {"timestamp": "2026-10-23T10:00:00", "caller_id": "7015550142"})
+    assert status == 201
+    page_path = "/project_q01/calls/MC-000001"
+    api_path = "/api/missed-calls/MC-000001"
+    status, _, page = wsgi_call(app, "GET", page_path)
+    assert status == 200
+    assert b'<select name="to_state" required><option value="" selected>' in page
+    assert b'<option value="attempted">attempted</option>' in page
+    assert b'name="assignee"' in page
+
+    def submit(target):
+        form = f"action=outcome&to_state={target}&actor=operator"
+        return wsgi_call(app, "POST", page_path, body=form.encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    before = json.loads(json_call(app, "GET", api_path)[2])
+    assert before["state"] == "pending"
+    assert submit("")[0] == 400
+    assert json.loads(json_call(app, "GET", api_path)[2]) == before
+    assert submit("attempted")[0] == 303
+    after = json.loads(json_call(app, "GET", api_path)[2])
+    assert after["state"] == "attempted"
+    assert len(after["events"]) == len(before["events"]) + 1
+    assert after["events"][-1]["event_type"] == "call.attempted"
