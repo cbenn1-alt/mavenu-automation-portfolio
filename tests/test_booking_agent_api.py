@@ -443,7 +443,7 @@ async function scenario(expectedStatus, nextStatus, response, message, timesOut 
 }
 (async () => {
   await scenario("open", "claimed", () => ({status: 409}),
-    "Status changed since this page loaded. Refresh before acting.");
+    "Status changed since this page loaded. Refresh and check Claimed or Resolved before acting.");
   await scenario("claimed", "resolved", () => ({status: 200, json: async () => ({id: +id, status: "resolved"})}),
     "Saved. ", false, "resolved");
   await scenario("open", "claimed", () => ({status: 200, json: async () => ({id: +id, status: "claimed"})}),
@@ -637,4 +637,43 @@ def test_documented_declined_slot_operator_handoff(app):
         visible = _get(lambda env, start: app({**env, "QUERY_STRING": "status=" + current}, start), page_path)
         assert visible[0] == 200 and pid.encode() in visible[2]
         assert f"{prior} → {current}".encode() in visible[2]
+    assert json.loads(_get(app, "/api/booking-agent/bookings")[2])["bookings"] == []
+
+
+def test_two_operator_views_do_not_duplicate_handoff_audit_or_booking(app, conn):
+    pid = _start(app)["public_id"]
+    assert _post(app, f"/api/booking-agent/conversations/{pid}/turns",
+                 {"text": "gibberish xyz"})[0] == 200
+    queue = "/api/booking-agent/handoffs"
+    case, = json.loads(_get(app, queue)[2])["handoffs"]
+    endpoint = f"{queue}/{case['id']}"
+    board = "/project_q04/handoffs"
+
+    def view(state):
+        status, _, page = _get(lambda env, start: app(
+            {**env, "QUERY_STRING": "status=" + state}, start,
+        ), board)
+        assert status == 200
+        return page
+
+    for expected, target in (("open", "claimed"), ("claimed", "resolved")):
+        shown_a = view(expected)
+        shown_b = view(expected)
+        marker = (f'data-handoff-id="{case["id"]}" data-expected-status="{expected}" '
+                  f'data-next-status="{target}"').encode()
+        assert marker in shown_a and marker in shown_b
+        update = {"status": target, "expected_status": expected}
+        assert _post(app, endpoint, update)[0] == 200
+        after_a = list(conn.iterdump())
+        status, _, body = _post(app, endpoint, update)
+        assert status == 409 and json.loads(body)["error"]["code"] == "conflict"
+        assert list(conn.iterdump()) == after_a
+        assert marker not in view(expected)
+        assert pid.encode() in view(target)
+        assert f"{expected} → {target}".encode() in view(target)
+    moves = conn.execute(
+        "SELECT from_status, to_status FROM booking_handoff_status_events "
+        "WHERE handoff_id=? ORDER BY id", (case["id"],),
+    ).fetchall()
+    assert [tuple(move) for move in moves] == [("open", "claimed"), ("claimed", "resolved")]
     assert json.loads(_get(app, "/api/booking-agent/bookings")[2])["bookings"] == []

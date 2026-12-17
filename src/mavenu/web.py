@@ -2137,7 +2137,7 @@ async function updateHandoff(button) {
       body: JSON.stringify({status: nextStatus, expected_status: expectedStatus})
     }, response => response.status === 200);
     if (response.status === 409) {
-      note.textContent = "Status changed since this page loaded. Refresh before acting.";
+      note.textContent = "Status changed since this page loaded. Refresh and check Claimed or Resolved before acting.";
       return;
     }
     if (response.status === 200) {
