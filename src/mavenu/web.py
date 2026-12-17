@@ -2385,6 +2385,10 @@ system proposes, never posts.</p>
                 else:
                     details = [text for field, text in reasons.items() if field in issue]
                     notices[f"Data record {issue['row']} (excluding header)"] = " ".join(details) or "Check the row format."
+            if any("invoice_conflict" in issue or "payment_conflict" in issue for issue in errors):
+                notices["Next step"] = (
+                    "Verify the correction against the source. Do not assign a new ID to force it through."
+                )
             if len(errors) > 10:
                 notices["More"] = f"{len(errors) - 10} additional issue(s) not shown."
             return self.q05_upload_page(errors=notices, duplicate_rows=duplicate_rows)

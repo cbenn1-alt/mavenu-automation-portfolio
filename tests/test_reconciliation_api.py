@@ -647,3 +647,51 @@ def test_browser_malformed_mixed_import_reports_file_rollback(app, conn, kind, h
     status, _, page = upload(mixed)
     assert status == 200 and b"1 issue(s); 1 inserted." in page
     assert len(conn.execute(f"SELECT * FROM {table}").fetchall()) == 2
+
+
+@pytest.mark.parametrize("kind,header,conflict", [
+    ("invoices", "invoice_id,customer,amount,issued_date,due_date",
+     "I-1,Fixture,125.00,2026-10-01,2026-10-31"),
+    ("payments", "payment_id,invoice_ref,customer,amount,paid_date,note",
+     "P-1,I-1,Fixture,75.00,2026-10-15,Proposed edit"),
+])
+def test_rejected_correction_preserves_match_balance_and_review_history(app, conn, kind, header, conflict):
+    from urllib.parse import urlencode
+
+    def json_call(method, endpoint, payload=None, query=""):
+        status, _, content = api(app, method, "/api/reconciliation/" + endpoint, payload, query=query)
+        assert status in (200, 201)
+        return json.loads(content)
+
+    json_call("POST", "upload", {"kind": "invoices", "csv":
+        "invoice_id,customer,amount,issued_date,due_date\nI-1,Fixture,100.00,2026-10-01,2026-10-31\n"})
+    json_call("POST", "upload", {"kind": "payments", "csv":
+        "payment_id,invoice_ref,customer,amount,paid_date,note\nP-1,I-1,Fixture,60.00,2026-10-15,Original\n"})
+    assert json_call("POST", "run-match", {})["exact_matches"] == 1
+    case, = json_call("GET", "exceptions", query="kind=partial_payment")["exceptions"]
+    case_url = f"exceptions/{case['id']}"
+    json_call("POST", case_url + "/transition", {"to_state": "investigating", "actor": "demo operator"})
+    original_case = json_call("GET", case_url)
+    assert original_case["history"][-1]["actor"] == "demo operator"
+    assert original_case["history"][-1]["to_state"] == "investigating"
+
+    def matches():
+        return [tuple(row) for row in conn.execute("SELECT * FROM recon_matches ORDER BY id")]
+
+    original_links = matches()
+    assert len(original_links) == 1
+    before = json_call("GET", "summary")
+    assert (before["matched_payments_cents"], before["outstanding_cents"]) == (6000, 4000)
+    data = {"kind": kind, "csv": header + "\n" + conflict + "\n"}
+    status, _, page = wsgi_call(app, "POST", "/project_q05/upload",
+                                body=urlencode(data).encode(),
+                                content_type="application/x-www-form-urlencoded")
+    assert status == 200 and b"1 issue(s); 0 inserted." in page
+    assert b"Verify the correction against the source. Do not assign a new ID to force it through." in page
+    rejected = json_call("POST", "upload", data)
+    assert rejected["inserted"] == 0 and rejected["skipped_idempotent"] == 0
+    assert set(rejected["errors"][0]) == {"row", "invoice_conflict" if kind == "invoices" else "payment_conflict"}
+    assert json_call("POST", "run-match", {})["exact_matches"] == 0
+    assert json_call("GET", "summary") == before
+    assert json_call("GET", case_url) == original_case
+    assert matches() == original_links
