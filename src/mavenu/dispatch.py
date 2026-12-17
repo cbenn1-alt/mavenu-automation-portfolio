@@ -1016,6 +1016,30 @@ def run_detail(conn: sqlite3.Connection, run_id: int) -> dict:
     }
 
 
+def dashboard_snapshot(conn: sqlite3.Connection) -> dict:
+    """Read uncapped counts and the 20 newest runs in one SQL snapshot."""
+    rows = conn.execute(
+        """WITH totals AS (
+               SELECT (SELECT COUNT(*) FROM dispatch_techs) AS tech_count,
+                      (SELECT COUNT(*) FROM dispatch_jobs) AS job_count,
+                      (SELECT COUNT(*) FROM dispatch_runs) AS run_count
+           ), recent AS (
+               SELECT id, solver, assigned_count, infeasible_count, total_cost,
+                      baseline_cost, cost_gap_pct, created_at
+               FROM dispatch_runs ORDER BY id DESC LIMIT 20
+           )
+           SELECT *
+           FROM totals LEFT JOIN recent ON TRUE
+           ORDER BY recent.id DESC"""
+    ).fetchall()
+    return {
+        "tech_count": rows[0]["tech_count"],
+        "job_count": rows[0]["job_count"],
+        "run_count": rows[0]["run_count"],
+        "recent_runs": [dict(row) for row in rows if row["id"] is not None],
+    }
+
+
 def latest_run_id(conn: sqlite3.Connection) -> Optional[int]:
     row = conn.execute(
         "SELECT id FROM dispatch_runs ORDER BY id DESC LIMIT 1").fetchone()

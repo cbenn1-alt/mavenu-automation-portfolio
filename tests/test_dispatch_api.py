@@ -217,3 +217,25 @@ def test_invalid_solver_options_leave_no_run(app, options, fields):
         ).fetchone()[0] == 0
     finally:
         conn.close()
+
+
+def test_dashboard_counts_all_runs_but_links_only_latest_twenty(app):
+    status, _, empty = _get(app, "/project_q09")
+    assert status == 200
+    assert b"<b>0</b> techs" in empty and b"0 runs" in empty
+    assert b"No runs yet." in empty
+    _post(app, "/api/dispatch/seed", {"n_techs": 2, "n_jobs": 4})
+    ids = []
+    for _ in range(21):
+        status, _, body = _post(app, "/api/dispatch/run", {"max_passes": 0})
+        assert status == 200, body
+        ids.append(json.loads(body)["run_id"])
+    status, _, page = _get(app, "/project_q09")
+    assert status == 200
+    assert b"<b>2</b> techs" in page and b"<b>4</b> jobs" in page
+    assert b"21 runs" in page
+    assert f'/project_q09/runs/{ids[0]}"'.encode() not in page
+    links = [f'/project_q09/runs/{i}">run {i}</a>'.encode()
+             for i in reversed(ids[1:])]
+    assert [page.index(link) for link in links] == sorted(page.index(link) for link in links)
+    assert f'/project_q09/runs/{ids[-1]}">Latest run detail'.encode() in page

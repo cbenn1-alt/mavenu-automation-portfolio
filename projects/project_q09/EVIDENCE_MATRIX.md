@@ -99,3 +99,10 @@ The complete seed shares one database write scope. A second-job insert or
 audit failure leaves prior fixtures and events untouched, including work in a
 caller-owned transaction. Synthetic fault-injection tests also verify retry
 and caller rollback. Rollback covers database records, not stdout logging.
+
+### Dashboard counts and history
+
+The dashboard reads total technicians, jobs, and persisted runs in the same
+SQL statement as its 20 most recent runs. The reported total is not limited
+to the visible list. Browser regressions cover the empty state and the
+history limit.

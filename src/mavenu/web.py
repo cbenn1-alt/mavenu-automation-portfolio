@@ -1529,14 +1529,11 @@ manually.</p></div>
     def q09_page(self, environ: dict):
         conn = self._conn()
         try:
-            techs = dispatch_service.list_techs(conn)
-            jobs = dispatch_service.list_jobs(conn)
-            runs = conn.execute(
-                "SELECT * FROM dispatch_runs ORDER BY id DESC LIMIT 20"
-            ).fetchall()
-            latest_id = runs[0]["id"] if runs else None
+            snapshot = dispatch_service.dashboard_snapshot(conn)
         finally:
             conn.close()
+        runs = snapshot["recent_runs"]
+        latest_id = runs[0]["id"] if runs else None
         run_rows = "".join(
             f"<tr><td><a href=\"/project_q09/runs/{r['id']}\">run {r['id']}</a></td>"
             f"<td>{html.escape(r['solver'])}</td>"
@@ -1553,7 +1550,7 @@ assignment, explains every choice with reason codes, and reports its honest
 gap versus a nearest-available baseline. The heuristic is <b>not</b>
 optimal — the gap is measured, not marketed. Dispatchers can pin/reassign
 jobs; every override is logged with its reason.</p>
-<p><b>{len(techs)}</b> techs · <b>{len(jobs)}</b> jobs · {len(runs)} runs</p>
+<p><b>{snapshot['tech_count']}</b> techs · <b>{snapshot['job_count']}</b> jobs · {snapshot['run_count']} runs</p>
 <p><a href="/project_q09/overrides">Dispatcher overrides →</a></p>{latest_link}</div>
 <div class="card"><h3>Load synthetic demo day</h3>
 <form method="post" action="/project_q09/seed">
