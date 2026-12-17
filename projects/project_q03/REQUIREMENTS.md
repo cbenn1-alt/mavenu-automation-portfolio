@@ -96,3 +96,9 @@ An existing caller transaction still owns the final commit or rollback.
 
 The holdout creation API reports counts from the exact assignments created by
 that request, even if a later request has already replaced the named cohort.
+
+Attribution compares inclusive bounds and earlier touches as UTC instants,
+preserving subsecond ordering and accepting equivalent offsets. Naive timestamps
+retain the Q03 convention of UTC. Invalid or reversed bounds are rejected;
+unparseable historical rows cannot contribute evidence. Response window text
+and the synthetic-only label are unchanged.

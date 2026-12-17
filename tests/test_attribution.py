@@ -333,3 +333,37 @@ def test_holdout_replacement_does_not_commit_caller_work(conn):
     conn.rollback()
     assert attr.holdout_groups(conn, "caller-replace") == before
     assert not rx.get_customer(conn, new)["do_not_contact"]
+
+
+def test_attribution_compares_equivalent_offsets_and_inclusive_microsecond_bounds(conn):
+    treated = _customer(conn, "Treated offset fixture")["id"]
+    future = _customer(conn, "Future touch fixture")["id"]
+    organic = _customer(conn, "Organic offset fixture")["id"]
+    outside = _customer(conn, "Outside offset fixture")["id"]
+    _assign(conn, "offset-report", {
+        treated: "treated", future: "treated", organic: "control", outside: "control",
+    })
+    _touch(conn, treated, "2026-10-01T02:00:00.000001+02:00")
+    _touch(conn, future, "2026-09-30T20:00:00.000003-04:00")
+    _job(conn, treated, "2026-09-30T20:00:00.000001-04:00", source="reactivation", ref="OFFSET-A")
+    _job(conn, future, "2026-10-01T00:00:00.000002Z", source="reactivation", ref="OFFSET-B")
+    _job(conn, organic, "2026-10-01T02:00:00.000002+02:00", ref="OFFSET-C")
+    _job(conn, outside, "2026-10-01T02:00:00.000003+02:00", ref="OFFSET-D")
+    start, end = "2026-10-01T00:00:00.000001Z", "2026-09-30T20:00:00.000002-04:00"
+    report = attr.attribution_report(conn, "offset-report", window_start=start, window_end=end)
+    assert report["window"] == {"start": start, "end": end}
+    assert report["treated"]["returned"] == report["treated"]["attributed_bookings"] == 1
+    assert report["control"]["returned"] == 1
+
+
+@pytest.mark.parametrize("start,end,field", [
+    ("not-a-date", WINDOW_END, "window_start"),
+    (WINDOW_START, "not-a-date", "window_end"),
+    ("2026-10-01T00:30:00-04:00", "2026-10-01T04:29:59Z", "window_end"),
+])
+def test_attribution_rejects_invalid_or_reversed_instant_bounds(conn, start, end, field):
+    from mavenu.validation import ValidationError
+
+    with pytest.raises(ValidationError) as exc:
+        attr.attribution_report(conn, "fixture", window_start=start, window_end=end)
+    assert field in exc.value.field_errors
