@@ -12,7 +12,7 @@ describe the fixture, not the real world.
 | 2 | Idempotent creation on natural key `external_id` | Implemented, Tested | `test_create_tech_and_job_idempotent`; API re-post (`replayed: true`) |
 | 3 | Greedy + local-improvement heuristic behind replaceable `DispatchPolicy` protocol | Implemented, Tested | `dispatch.py::GreedyLocalImprovementPolicy`; `test_local_improvement_marks_moved_assignments` (improver never regresses vs greedy-only) |
 | 4 | Documented objective: minimize travel + priority-weighted lateness | Implemented, Tested | Module docstring + ARCHITECTURE.md; `policy_params` stored per run (`test_run_solver_stores_policy_params`) |
-| 5 | NOT optimal — honest gap vs nearest-available baseline reported | Implemented, Tested | `NearestAvailableBaseline`; `test_baseline_comparison_honest_margin`; TEST_RESULTS.md (mean +34.58%, worst −12.30%, wins 246/250) |
+| 5 | NOT optimal — honest gap vs nearest-available baseline reported | Implemented, Tested | `NearestAvailableBaseline`; `test_baseline_comparison_honest_margin`; TEST_RESULTS.md (mean +34.58%, worst −12.30%, lower heuristic total cost on 246/250 days) |
 | 6 | Baseline margin numbers (mean +34.58%, min −12.30%, max +81.79%) | Tested (labeled estimate) | `test_baseline_comparison_honest_margin` (250 fixed-seed synthetic days); numbers describe fabricated fixtures only |
 | 7 | Zero skill/window violations across synthetic dispatches | Tested | `test_zero_violations_across_large_synthetic_run` — 7,500 dispatches, `verify_solution` empty on all |
 | 8 | `verify_solution` independently re-checks constraints | Tested | `test_verify_solution_catches_window_violation`, `test_verify_solution_catches_overlap`; `run_solver` raises `DispatchError` and persists nothing on violation |

@@ -83,3 +83,8 @@ A real deployment must model, as constraints, before use:
 - Customer notifications (SMS/email) — no send path exists in v1.
 - Multi-day planning horizons (v1 solves one dispatch day at a time).
 - Claimed optimality, ML models, or learned policies.
+
+A historical cost gap is a raw total comparison. Each new run records the
+baseline's assignment count and whether both plans assigned the same job IDs.
+Equal counts alone do not imply equal coverage. The operator views show unknown
+coverage for legacy runs and do not imply that a different-coverage plan wins.

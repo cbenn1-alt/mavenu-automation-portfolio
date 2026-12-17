@@ -648,6 +648,7 @@ def test_migration_012_down_step_rolls_back_for_real(conn):
                     "rollback test pin reason", actor="test")
     assert "012_dispatch.sql" in applied_migrations(conn)
 
+    assert rollback_migration(conn, "024_dispatch_baseline_coverage.sql") is True
     assert rollback_migration(conn, "012_dispatch.sql") is True
 
     tables = {r["name"] for r in conn.execute(
@@ -659,7 +660,7 @@ def test_migration_012_down_step_rolls_back_for_real(conn):
 
     # Re-apply works cleanly.
     applied = run_migrations(conn)
-    assert applied == ["012_dispatch.sql"]
+    assert applied == ["012_dispatch.sql", "024_dispatch_baseline_coverage.sql"]
     tables = {r["name"] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
     assert "dispatch_runs" in tables
@@ -767,3 +768,41 @@ def test_seed_demo_rolls_back_full_batch_on_late_failure(conn, caller_scope, fau
         assert conn.in_transaction
         conn.rollback()
         assert list(conn.iterdump()) == committed
+
+
+def test_baseline_coverage_distinguishes_equal_count_with_different_jobs(conn, monkeypatch):
+    create_tech(conn, _tech())
+    create_job(conn, _job("j1", wend=545))
+    create_job(conn, _job("j2", wend=545))
+    initial = run_solver(conn)
+    assert initial["assigned"] == initial["baseline_assigned_count"] == 1
+    assert initial["same_job_set"] is True
+
+    original = d.NearestAvailableBaseline
+
+    class AlternateTieBaseline(original):
+        def solve(self, jobs, techs, pins):
+            return super().solve([job for job in jobs if job.external_id == "j2"], techs, pins)
+
+    assert d.run_detail(conn, initial["run_id"])["assignments"][0]["job_ext"] == "j1"
+    monkeypatch.setattr(d, "NearestAvailableBaseline", AlternateTieBaseline)
+    result = run_solver(conn)
+    assert result["assigned"] == result["baseline_assigned_count"] == 1
+    assert result["same_job_set"] is False
+    assert result["cost_gap_pct"] == initial["cost_gap_pct"]
+    assert d.run_detail(conn, result["run_id"])["run"]["same_job_set"] is False
+
+
+def test_baseline_coverage_migration_preserves_legacy_cost_and_unknown_coverage(conn):
+    create_tech(conn, _tech())
+    create_job(conn, _job())
+    original = run_solver(conn)
+    migration = "024_dispatch_baseline_coverage.sql"
+    assert rollback_migration(conn, migration)
+    columns = {row["name"] for row in conn.execute("PRAGMA table_info(dispatch_runs)")}
+    assert not {"baseline_assigned_count", "same_job_set"} & columns
+    assert run_migrations(conn) == [migration]
+    legacy = d.run_detail(conn, original["run_id"])["run"]
+    assert legacy["baseline_assigned_count"] is None
+    assert legacy["same_job_set"] is None
+    assert legacy["cost_gap_pct"] == original["cost_gap_pct"]

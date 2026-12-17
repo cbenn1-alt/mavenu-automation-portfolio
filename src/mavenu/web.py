@@ -1534,12 +1534,17 @@ manually.</p></div>
             conn.close()
         runs = snapshot["recent_runs"]
         latest_id = runs[0]["id"] if runs else None
+        def raw_gap(row):
+            return f"{row['cost_gap_pct']:+.1f}%" if row["baseline_cost"] > 0 else "N/A"
+
         run_rows = "".join(
             f"<tr><td><a href=\"/project_q09/runs/{r['id']}\">run {r['id']}</a></td>"
             f"<td>{html.escape(r['solver'])}</td>"
             f"<td>{r['assigned_count']}</td><td>{r['infeasible_count']}</td>"
             f"<td>{r['total_cost']:.0f}</td><td>{r['baseline_cost']:.0f}</td>"
-            f"<td>{r['cost_gap_pct']:+.1f}%</td>"
+            f"<td>{r['baseline_assigned_count'] if r['baseline_assigned_count'] is not None else 'Unknown'}</td>"
+            f"<td>{'Unknown' if r['same_job_set'] is None else 'Same jobs' if r['same_job_set'] else 'Different jobs'}</td>"
+            f"<td>{raw_gap(r)}</td>"
             f"<td>{html.escape(r['created_at'])}</td></tr>"
             for r in runs)
         latest_link = (f"<p><a href=\"/project_q09/runs/{latest_id}\">"
@@ -1567,8 +1572,8 @@ and jobs are fabricated.</p></div>
 baseline, honors dispatcher pins, and records the infeasibility report.</p></div>
 <div class="card"><h3>Recent runs</h3>
 <table><tr><th>Run</th><th>Solver</th><th>Assigned</th><th>Infeasible</th>
-<th>Cost</th><th>Baseline</th><th>Gap</th><th>At</th></tr>
-{run_rows or "<tr><td colspan='8'>No runs yet.</td></tr>"}</table></div>
+<th>Cost</th><th>Baseline</th><th>Baseline assigned</th><th>Coverage</th><th>Raw gap</th><th>At</th></tr>
+{run_rows or "<tr><td colspan='10'>No runs yet.</td></tr>"}</table></div>
 <p><a href="/">Hub</a></p>"""
         return _html(200, "Q09 — Dispatch Optimizer", body)
 
@@ -1621,6 +1626,8 @@ baseline, honors dispatcher pins, and records the infeasibility report.</p></div
         finally:
             conn.close()
         run = detail["run"]
+        gap_label = (f"{run['cost_gap_pct']:+.2f}%" if run["baseline_cost"] > 0
+                     else "N/A (baseline cost is zero)")
         fmt = dispatch_model.fmt_clock
         assign_rows = "".join(
             f"<tr><td>{html.escape(a['job_ext'])}</td>"
@@ -1642,8 +1649,12 @@ params <code>{html.escape(run['policy_params'])}</code></p>
 <table><tr><th></th><th>Heuristic</th><th>Baseline (nearest-available)</th></tr>
 <tr><td>Total cost</td><td>{run['total_cost']:.1f}</td><td>{run['baseline_cost']:.1f}</td></tr>
 <tr><td>Travel (min)</td><td>{run['total_travel']}</td><td>{run['baseline_travel']}</td></tr>
-<tr><td colspan="3"><b>Honest gap: {run['cost_gap_pct']:+.2f}%</b>
-(positive = heuristic beat the baseline on this day)</td></tr></table>
+<tr><td>Assigned jobs</td><td>{run['assigned_count']}</td>
+<td>{run['baseline_assigned_count'] if run['baseline_assigned_count'] is not None else 'Unknown'}</td></tr>
+<tr><td colspan="3"><b>Raw cost gap: {gap_label}</b>
+{'Coverage unknown for this historical run.' if run['same_job_set'] is None else
+ 'Costs cover the same jobs.' if run['same_job_set'] else
+ 'Costs cover different jobs and do not establish which plan is better.'}</td></tr></table>
 <p>Assigned <b>{run['assigned_count']}</b> · infeasible <b>{run['infeasible_count']}</b> ·
 solved in {run['duration_ms']} ms by {html.escape(run['actor'])}</p></div>
 <div class="card"><h3>Assignments ({len(detail['assignments'])})</h3>

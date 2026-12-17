@@ -82,11 +82,12 @@ honest.
 pins — but each job goes to the skilled tech whose *home zone* is closest,
 at that tech's earliest feasible slot. No load balancing, no lateness
 awareness, no improvement pass. The run records
-`cost_gap_pct = (baseline − solver) / baseline × 100` — positive means the
-heuristic won *that day*. Over 250 synthetic days the mean is +34.6%, but
-the heuristic loses 4 days (worst −12.3%): the gap is reported, not
-marketed. Assigned *sets* can differ between the two plans; the gap
-compares total plan cost, documented here and in TEST_RESULTS.md.
+`cost_gap_pct = (baseline − solver) / baseline × 100` — positive means a
+lower heuristic total cost. New runs also record baseline assignment count
+and exact agreement on assigned job IDs. A raw gap over different jobs
+does not establish a better plan. Older runs show unknown coverage. The
+browser displays N/A for a zero baseline, while the existing numeric API
+field retains its historical zero value for compatibility.
 
 ## Constraint enforcement
 

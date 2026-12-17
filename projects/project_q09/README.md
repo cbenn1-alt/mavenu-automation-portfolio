@@ -10,7 +10,7 @@
 | What is REAL | **Implemented + Tested** | Heuristic solver: greedy construction + relocate/swap local improvement behind the replaceable `DispatchPolicy` protocol, with a documented objective (minimize travel + priority-weighted lateness); side-by-side nearest-available baseline with an honestly reported gap; hard-constraint enforcement (skill, window, shift, no-overlap, travel consistency, pins) verified by `verify_solution` before any plan is persisted; dispatcher overrides (pin/reassign/unpin) with mandatory written reasons, append-only audit; explicit per-job infeasibility reports (never silent drops); per-assignment reason codes; migration `012_dispatch.sql` + real rollback test |
 | What is SIMULATED | **Simulated** | The synthetic dispatch days (deterministic seeded fixtures); the 4×4 zone grid and its travel-time model (a stand-in for routing, never presented as a routing engine) |
 | What is SYNTHETIC | **Demo** | **Every tech name, zone, skill, job, window, and commitment is fabricated.** No real people, no real businesses, no real service territory. The UI carries the "SYNTHETIC DEMO DATA" banner |
-| What is NOT claimed | — | **Not optimal.** The heuristic is measured against the baseline and the gap is reported whichever way it goes (mean +34.6% over 250 synthetic days; loses on 4 of 250 days — see below). No production deployment. No real users, no real dispatch data, no routing-engine integration. No platform or employer endorsement |
+| What is NOT claimed | — | **Not optimal.** The heuristic is measured against the baseline and the gap is reported whichever way it goes (mean raw gap +34.6% over 250 synthetic days; higher modeled cost on 4 days — see below). No production deployment. No real users, no real dispatch data, no routing-engine integration. No platform or employer endorsement |
 
 ## Business problem
 
@@ -66,11 +66,11 @@ nearest-available baseline, identical constraints, identical pins:
 
 | Metric | Value |
 |---|---|
-| Mean gap (positive = heuristic wins) | **+34.58%** |
+| Mean raw gap (positive = lower heuristic total cost) | **+34.58%** |
 | Median gap | +35.94% |
 | Best day | +81.79% |
-| Worst day | **−12.30%** (heuristic loses — reported, not hidden) |
-| Days heuristic wins | 246 / 250 |
+| Worst day | **−12.30%** (heuristic total cost was higher) |
+| Days heuristic total cost was lower | 246 / 250 |
 
 **Zero skill/window/shift/overlap violations** across 7,500 synthetic
 dispatches (250 days × 30 jobs), re-verified by `verify_solution` on every
@@ -78,7 +78,7 @@ finished plan before persistence.
 
 These numbers describe the heuristic on fabricated fixtures — they are not
 a claim about real-world dispatch performance. The README states the gap
-plainly because the point of the baseline is honesty, not marketing.
+plainly. Different assigned job sets do not establish which plan is better.
 
 ## Real deployments must consider
 
