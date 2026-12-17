@@ -114,3 +114,13 @@ result stops that page and asks the operator to check the outcome before retryin
 the page never automatically resubmits. Reloading starts a new demo conversation,
 not a replay or resume. This is not server-side idempotency, cross-tab protection,
 or proof that a request with a lost response was not committed.
+
+### Synthetic operator queue actions
+
+Open rows offer Claim and claimed rows offer Resolve. Each uses the displayed
+status as its expected current status through the existing operator JSON API.
+Resolved rows have no action. A conflict or unconfirmed outcome asks the
+operator to refresh before acting; the page does not retry or claim the action
+failed on the server. A confirmed matching response reports the save and asks
+for a refresh to update the status-filtered view. This does not change access
+control, add real provider actions, or provide revision-level concurrency.

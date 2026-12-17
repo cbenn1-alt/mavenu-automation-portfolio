@@ -2072,14 +2072,25 @@ startConv();
             queue = ba_service.handoff_queue(conn, status=selected)
         finally:
             conn.close()
+        def action(h):
+            target = {"open": ("claimed", "Claim"), "claimed": ("resolved", "Resolve")}.get(h["status"])
+            if target is None:
+                return "—"
+            status, label = target
+            return (
+                f'<button type="button" data-handoff-id="{h["id"]}" '
+                f'data-expected-status="{h["status"]}" data-next-status="{status}">{label}</button>'
+                '<span role="status"></span>'
+            )
+
         rows = "".join(
             f"<tr><td>{h['id']}</td>"
             f"<td><a href=\"/api/booking-agent/conversations/{h['conversation_public_id']}\">"
             f"{h['conversation_public_id']}</a></td>"
             f"<td>{h['reason']}</td><td>{h['status']}</td>"
-            f"<td>{h['created_at']}</td></tr>"
+            f"<td>{h['created_at']}</td><td>{action(h)}</td></tr>"
             for h in queue
-        ) or f"<tr><td colspan='5'>No {selected} handoffs. Synthetic demo data only.</td></tr>"
+        ) or f"<tr><td colspan='6'>No {selected} handoffs. Synthetic demo data only.</td></tr>"
         filters = " · ".join(
             f'<a href="/project_q04/handoffs?status={name}">{name.capitalize()}</a>'
             if name != selected else f"<strong>{name.capitalize()}</strong>"
@@ -2089,10 +2100,43 @@ startConv();
 <div class="card"><h2>Q04 — Human handoff queue</h2>
 <p>Show: {filters}</p>
 <p>Escalation packages: masked transcript + extracted slots + reason.
-Claim or resolve via <code>POST /api/booking-agent/handoffs/&lt;id&gt;</code>
-with <code>{{"status": "claimed"|"resolved"}}</code>.</p>
-<table><tr><th>ID</th><th>Conversation</th><th>Reason</th><th>Status</th><th>Created</th></tr>
+Actions use the status shown when you opened this page. Refresh to see later changes.</p>
+<table id="q04-handoff-queue"><tr><th>ID</th><th>Conversation</th><th>Reason</th><th>Status</th><th>Created</th><th>Action</th></tr>
 {rows}</table></div>"""
+        body += """
+<script>
+async function updateHandoff(button) {
+  if (button.disabled) return;
+  button.disabled = true;
+  const note = button.nextElementSibling;
+  const {handoffId, expectedStatus, nextStatus} = button.dataset;
+  note.textContent = "Saving…";
+  try {
+    const response = await fetch("/api/booking-agent/handoffs/" + handoffId, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({status: nextStatus, expected_status: expectedStatus})
+    });
+    if (response.status === 409) {
+      note.textContent = "Status changed since this page loaded. Refresh before acting.";
+      return;
+    }
+    if (response.status === 200) {
+      const saved = await response.json();
+      if (saved && saved.id === Number(handoffId) && saved.status === nextStatus) {
+        note.textContent = "Saved. Refresh to update this view.";
+        return;
+      }
+    }
+  } catch (_) {
+    // A lost response does not prove the action failed or authorize a retry.
+  }
+  note.textContent = "Could not confirm the update. Refresh before acting.";
+}
+document.querySelectorAll("#q04-handoff-queue button[data-handoff-id]").forEach(button => {
+  button.addEventListener("click", () => updateHandoff(button));
+});
+</script>"""
         return _html(200, "Q04 — Handoff queue", body)
 
     def q04_bookings(self):
