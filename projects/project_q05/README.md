@@ -31,7 +31,10 @@ every total line by line.
   abort the batch), CSV-formula sanitization (`=`, `+`, `-`, `@` cells
   neutralized with a leading `'`), idempotent inserts on natural keys,
   within-batch duplicate payment detection → visible `duplicate_payment`
-  exception instead of a silent double-count
+  exception instead of a silent double-count. Browser uploads report how
+  many repeated payment rows were skipped in that file and link to open
+  exceptions. Ordinary replays of one previously imported row do not show
+  that notice. The JSON payload is unchanged.
 - **Matching** (`matching.run_match`): exact pass on normalized invoice
   IDs (structural, 100% precision by construction), then fuzzy pass with
   a documented component score (amount 0.60/0.40, date 0.20, ID overlap

@@ -298,13 +298,25 @@ def ingest_payments(
     earlier batch is an idempotent skip (re-ingest produces zero duplicate
     matches).
     """
+    result, _ = ingest_payments_for_upload(conn, csv_text, actor=actor, now=now)
+    return result
+
+
+def ingest_payments_for_upload(
+    conn: sqlite3.Connection,
+    csv_text: str,
+    *,
+    actor: str = "system",
+    now: Optional[datetime] = None,
+) -> tuple[dict, int]:
+    """Return the normal ingest result and the committed within-upload repeat count."""
     events: list[int] = []
     moment = _now_or(now)
     try:
         with _reconciliation_write(conn):
-            result = _ingest_payments(conn, csv_text, actor, moment, events)
+            result, duplicate_rows = _ingest_payments(conn, csv_text, actor, moment, events)
     except csv.Error as exc:
-        return _record_malformed_csv(conn, "ingest_payments", actor, moment, exc)
+        return _record_malformed_csv(conn, "ingest_payments", actor, moment, exc), 0
     for exc_id in events:
         _log(actor, "reconciliation.exception_transition", {
             "exception_id": exc_id, "from_state": None, "to_state": "open",
@@ -315,7 +327,7 @@ def ingest_payments(
             "skipped": result["skipped_idempotent"],
             "sanitized": result["sanitized"], "errors": len(result["errors"]),
         })
-    return result
+    return result, duplicate_rows
 
 
 def _ingest_payments(conn, csv_text, actor, now, events):
@@ -329,12 +341,13 @@ def _ingest_payments(conn, csv_text, actor, now, events):
         "errors": [],
         "batch": batch,
     }
+    duplicate_rows = 0
     reader = _csv_reader(csv_text)
     fatal = _validate_header(reader.fieldnames, PAYMENT_COLUMNS)
     if fatal:
         result["errors"].append({"row": 0, **fatal})
         _insert_run(conn, "ingest_payments", result, actor, moment)
-        return result
+        return result, duplicate_rows
 
     seen_in_batch: set[str] = set()
     for lineno, raw in enumerate(reader, start=1):
@@ -372,6 +385,7 @@ def _ingest_payments(conn, csv_text, actor, now, events):
             _raise_duplicate_exception(
                 conn, payment_id, lineno, batch, moment, actor=actor, events=events
             )
+            duplicate_rows += 1
             continue
         seen_in_batch.add(payment_id)
         existing = conn.execute(
@@ -401,7 +415,7 @@ def _ingest_payments(conn, csv_text, actor, now, events):
         )
         result["inserted"] += 1
     _insert_run(conn, "ingest_payments", result, actor, moment)
-    return result
+    return result, duplicate_rows
 
 
 def _raise_duplicate_exception(
