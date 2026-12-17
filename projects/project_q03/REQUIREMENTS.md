@@ -129,3 +129,7 @@ caller's ability to roll back the job and any unrelated work.
 The customer detail API reads the customer, jobs, touch history, and audit
 trail from one consistent database snapshot. The response shape and caller
 transaction ownership are unchanged.
+
+Synthetic job references must be nonblank text; timestamps must be ISO-8601
+and represent a valid UTC instant. Invalid input returns a field error before
+writing, while valid original timestamp text remains unchanged.

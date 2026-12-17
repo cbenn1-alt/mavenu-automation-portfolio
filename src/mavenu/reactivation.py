@@ -384,10 +384,12 @@ def add_job(
     if booking_source not in BOOKING_SOURCES:
         errors["booking_source"] = f"Must be one of: {', '.join(BOOKING_SOURCES)}."
     try:
+        if not isinstance(job_date, str):
+            raise ValueError
         _parse_ts(job_date)
-    except (ValueError, TypeError, AttributeError):
-        errors["job_date"] = "Must be an ISO-8601 timestamp."
-    if not (job_ref or "").strip():
+    except (ValueError, OverflowError):
+        errors["job_date"] = "Must be an ISO-8601 timestamp with a representable UTC time."
+    if not isinstance(job_ref, str) or not (normalized_ref := job_ref.strip()):
         errors["job_ref"] = "A job reference is required."
     if errors:
         raise ValidationError(errors)
@@ -401,7 +403,7 @@ def add_job(
                  booking_source, created_at)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
-            (customer_id, job_ref.strip(), service_type, job_date, amount,
+            (customer_id, normalized_ref, service_type, job_date, amount,
              booking_source, now_iso),
         )
         job = dict(
