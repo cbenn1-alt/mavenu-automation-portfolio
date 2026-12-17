@@ -2078,6 +2078,7 @@ the agent cannot write a booking on its own.</p>
         if not isinstance(text, str) or not text.strip():
             return _json(422, _error_envelope("validation_failed",
                                              "Turn text must be a non-empty string."))
+        ba_service.validate_turn_text(text)
         conn = self._conn()
         try:
             try:

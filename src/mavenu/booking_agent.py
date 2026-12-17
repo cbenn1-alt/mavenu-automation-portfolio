@@ -45,6 +45,7 @@ from .dialogue import (
     mask_text,
 )
 from .events import log_system_event
+from .validation import ValidationError
 
 
 # ---------------------------------------------------------------------------
@@ -380,6 +381,16 @@ def start_conversation(
     }
 
 
+MAX_CALLER_TURN_LENGTH = 2_000
+
+
+def validate_turn_text(text: object) -> None:
+    if not isinstance(text, str) or not text.strip():
+        raise ValidationError({"text": "Turn text must be a non-empty string."})
+    if len(text) > MAX_CALLER_TURN_LENGTH:
+        raise ValidationError({"text": f"Turn text must be at most {MAX_CALLER_TURN_LENGTH} characters."})
+
+
 def send_turn(
     conn: sqlite3.Connection,
     public_id: str,
@@ -393,8 +404,10 @@ def send_turn(
     Never raises for conversational reasons: low confidence, turn-cap,
     suspicious or contradictory input all become handoffs with a full
     escalation package. Raises KeyError for an unknown conversation and
-    ValueError for a turn on a terminal conversation.
+    ValueError for a turn on a terminal conversation. A malformed or
+    oversized utterance is rejected before processing.
     """
+    validate_turn_text(text)
     booking_ref = None
     with _booking_scope(conn):
         reply = _send_turn(conn, public_id, text, now, adapter, policy)
