@@ -493,3 +493,59 @@ def test_exception_navigation_keeps_valid_filters_through_transition(app):
     status, _, body = api(app, "GET", detail, query="state=bogus&kind=&return=unrelated")
     assert status == 200 and f'href="{page}">← Back to queue'.encode() in body
     assert b"unrelated" not in body
+
+
+def test_documented_duplicate_payment_walkthrough(app):
+    """Run the copy-paste demo through its browser endpoints against an empty DB."""
+    import html
+    import re
+    from pathlib import Path
+    from urllib.parse import urlencode, urlsplit
+
+    demo = Path(__file__).resolve().parents[1] / "projects/project_q05/DEMO.md"
+    invoices, payments = re.findall(r"```csv\n(.*?)```", demo.read_text(encoding="utf-8"), re.S)
+
+    def browser(method, url, form=None):
+        target = urlsplit(url)
+        return wsgi_call_qs(
+            app, method, target.path, query=target.query,
+            body=urlencode(form).encode() if form is not None else b"",
+            content_type="application/x-www-form-urlencoded",
+        )
+
+    queue = "/project_q05/exceptions"
+    status, headers, _ = browser("POST", "/project_q05/upload", {"kind": "invoices", "csv": invoices})
+    assert status == 303 and headers["Location"] == queue
+    status, _, notice = browser("POST", "/project_q05/upload", {"kind": "payments", "csv": payments})
+    assert status == 200 and b"Skipped 1 repeated payment row(s) in this upload." in notice
+    open_duplicates = queue + "?state=open&kind=duplicate_payment"
+    assert html.escape(open_duplicates).encode() in notice
+
+    def case_link(list_url):
+        status, _, page = browser("GET", list_url)
+        assert status == 200
+        (link,) = re.findall(rb'href="(/project_q05/exceptions/[^"]+)"', page)
+        return html.unescape(link.decode())
+
+    case = case_link(open_duplicates)
+    status, headers, _ = browser("POST", case, {"to_state": "investigating", "actor": "demo operator"})
+    assert status == 303 and headers["Location"] == case
+    status, _, page = browser("GET", case)
+    assert status == 200 and html.escape(open_duplicates).encode() in page
+    assert b"<td>open</td><td>investigating</td><td>demo operator</td>" in page
+    assert b"No exceptions match the selected filters." in browser("GET", open_duplicates)[2]
+
+    case = case_link(queue + "?state=investigating&kind=duplicate_payment")
+    status, headers, _ = browser("POST", case, {"to_state": "resolved", "actor": "demo operator"})
+    assert status == 303 and headers["Location"] == case
+    assert b"<td>investigating</td><td>resolved</td><td>demo operator</td>" in browser("GET", case)[2]
+
+    status, headers, _ = browser("POST", "/project_q05/run-match", {"actor": "demo operator"})
+    assert status == 303 and headers["Location"] == queue
+    assert b"partial_payment" in browser("GET", queue + "?state=open")[2]
+    status, _, reports = browser("GET", "/project_q05/reports")
+    assert status == 200
+    assert b"<th>Total invoiced</th><td>100.00 (1)" in reports
+    assert b"<th>Total paid</th><td>60.00 (1)" in reports
+    assert b"<th>Matched payments</th><td>60.00" in reports
+    assert b"<th>Outstanding</th><td><strong>40.00</strong>" in reports
