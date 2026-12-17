@@ -191,3 +191,44 @@ def test_hub_and_nav_link_q05(app):
     assert status == 200
     assert b"Q05" in body
     assert b"/project_q05/exceptions" in body
+
+
+def test_reports_page_pins_all_totals_across_a_matching_commit(app, conn, settings, monkeypatch):
+    from mavenu import matching
+    from mavenu.db import get_connection
+
+    invoices = "invoice_id,customer,amount,issued_date,due_date\nI-1,Fixture,10.00,2026-10-01,2026-10-23\n"
+    payments = (
+        "payment_id,invoice_ref,customer,amount,paid_date,note\n"
+        "P-1,I-1,Fixture,10.00,2026-10-23,\n"
+        "P-2,UNKNOWN,Other Fixture,25.00,2026-10-23,\n"
+    )
+    assert reconcile.ingest_invoices(conn, invoices, now=NOW)["inserted"] == 1
+    monkeypatch.setattr(reconcile, "_now_or", lambda value: NOW if value is None else value)
+    original = reconcile.reconciliation_summary
+    writer = get_connection(settings.db_path)
+    committed = False
+
+    def summary_then_commit(reader):
+        nonlocal committed
+        summary = original(reader)
+        if not committed:
+            committed = True
+            assert reconcile.ingest_payments(writer, payments, now=NOW)["inserted"] == 2
+            assert matching.run_match(writer, now=NOW)["exact_matches"] == 1
+        return summary
+
+    monkeypatch.setattr(reconcile, "reconciliation_summary", summary_then_commit)
+    try:
+        status, _, before = api(app, "GET", "/project_q05/reports")
+        assert status == 200 and committed
+        assert b"<strong>10.00</strong>" in before
+        assert b"<td>current</td><td>1</td><td>10.00</td>" in before
+        assert b"<td>0-7 days</td><td>0</td>" in before
+        status, _, after = api(app, "GET", "/project_q05/reports")
+        assert status == 200
+        assert b"<strong>0.00</strong>" in after
+        assert b"<td>current</td><td>0</td><td>0.00</td>" in after
+        assert b"<td>0-7 days</td><td>1</td>" in after
+    finally:
+        writer.close()

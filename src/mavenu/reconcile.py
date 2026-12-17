@@ -823,6 +823,19 @@ def exception_aging(
     return {"as_of": today.isoformat(), "buckets": buckets}
 
 
+def reconciliation_reports(
+    conn: sqlite3.Connection, *, now: Optional[datetime] = None
+) -> tuple[dict, dict, dict]:
+    """Build the combined operator view from one read snapshot and clock."""
+    moment = _now_or(now)
+    with _report_snapshot(conn):
+        return (
+            reconciliation_summary(conn),
+            aging_report(conn, now=moment),
+            exception_aging(conn, now=moment),
+        )
+
+
 # ---------------------------------------------------------------------------
 # Run log + structured stdout logging
 # ---------------------------------------------------------------------------

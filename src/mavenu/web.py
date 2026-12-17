@@ -2450,9 +2450,7 @@ style="display:inline"><input type="hidden" name="to_state" value="{s}">
     def q05_reports_page(self):
         conn = self._conn()
         try:
-            summary = recon_service.reconciliation_summary(conn)
-            aging = recon_service.aging_report(conn)
-            exc_aging = recon_service.exception_aging(conn)
+            summary, aging, exc_aging = recon_service.reconciliation_reports(conn)
         finally:
             conn.close()
         bucket_rows = "".join(
