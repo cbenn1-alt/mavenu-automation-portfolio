@@ -10611,13 +10611,22 @@ scorer <code>{info['scorer']}</code></p>
     def q03_outbox(self):
         conn = self._conn()
         try:
-            rows, log = rx_service.outbox_detail(conn)
+            rows, log, suppressions = rx_service.operator_outbox_detail(conn)
         finally:
             conn.close()
+        reasons = {"do_not_contact": "Do not contact", "recent_complaint": "Recent complaint",
+                   "active_job": "Active job"}
+
+        def warning(row):
+            if row["status"] != "queued":
+                return ""
+            reason = reasons.get(suppressions.get(row["customer_id"]))
+            return f" <small>Currently suppressed: {reason}</small>" if reason else ""
+
         ob = "".join(
             f"<tr><td>{r['id']}</td><td><code>{r['idempotency_key']}</code></td>"
             f"<td>{r['segment']} step {r['step_index']}</td>"
-            f"<td><span class='state'>{r['status']}</span></td>"
+            f"<td><span class='state'>{r['status']}</span>{warning(r)}</td>"
             f"<td>{r['scheduled_for']}</td></tr>"
             for r in rows
         ) or '<tr><td colspan="5"><em>Outbox is empty. Score customers, then run the win-back.</em></td></tr>'
