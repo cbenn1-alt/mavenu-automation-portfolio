@@ -163,3 +163,19 @@ def test_booking_operator_table_displays_adapter_labels_as_literal_text(app):
     assert (booking["booking_ref"], booking["adapter_name"], booking["slot_when"]) == (
         ref, adapter_name, display,
     )
+
+
+def test_booking_turn_above_limit_leaves_session_unchanged(app):
+    from mavenu.booking_agent import MAX_CALLER_TURN_LENGTH
+
+    pid = _start(app)["public_id"]
+    detail_path = f"/api/booking-agent/conversations/{pid}"
+    before = _get(app, detail_path)
+    base = "hvac service requested " + ("fixture note " * MAX_CALLER_TURN_LENGTH)
+    status, _, body = _post(
+        app, detail_path + "/turns", {"text": base[:MAX_CALLER_TURN_LENGTH + 1]},
+    )
+    assert status == 422 and b"2000 characters" in body
+    assert _get(app, detail_path) == before
+    status, _, _ = _post(app, detail_path + "/turns", {"text": base[:MAX_CALLER_TURN_LENGTH]})
+    assert status == 200

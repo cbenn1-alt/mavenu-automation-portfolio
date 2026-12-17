@@ -96,3 +96,7 @@ access, scheduled execution (conversations are API-triggered).
 The browser's operator bookings table displays adapter labels, references
 and confirmed slot text literally. Database values and JSON responses retain
 their original text; the booking confirmation rules do not change.
+
+A caller turn accepts up to 2,000 characters of text. Oversized turns are
+rejected before changing conversation state or storing a transcript entry,
+so a shorter submission can continue the same conversation.
