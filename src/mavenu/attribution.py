@@ -73,47 +73,58 @@ def split_holdout(
     if not (0.0 < holdout_pct < 1.0):
         raise ValueError("holdout_pct must be between 0 and 1 (exclusive)")
     now_iso = _now_iso(now)
-    conn.execute("DELETE FROM reactivation_holdouts WHERE run_name = ?",
-                 (run_name.strip(),))
+    name = run_name.strip()
+    unique_ids = sorted(set(customer_ids))
     threshold = int(holdout_pct * 1000)
     assignments: list[dict] = []
-    for customer_id in sorted(set(customer_ids)):
-        row = conn.execute(
-            "SELECT public_id FROM reactivation_customers WHERE id = ?",
-            (customer_id,),
-        ).fetchone()
-        if row is None:
-            continue
-        digest = hashlib.sha256(
-            f"{seed}:{run_name.strip()}:{row['public_id']}".encode("utf-8")
-        ).hexdigest()
-        group = "control" if int(digest, 16) % 1000 < threshold else "treated"
-        conn.execute(
-            """
-            INSERT INTO reactivation_holdouts
-                (run_name, customer_id, group_name, created_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (run_name.strip(), customer_id, group, now_iso),
+    caller_transaction = conn.in_transaction
+    conn.execute("SAVEPOINT reactivation_holdout_replace")
+    try:
+        conn.execute("DELETE FROM reactivation_holdouts WHERE run_name = ?",
+                     (name,))
+        for customer_id in unique_ids:
+            row = conn.execute(
+                "SELECT public_id FROM reactivation_customers WHERE id = ?",
+                (customer_id,),
+            ).fetchone()
+            if row is None:
+                continue
+            digest = hashlib.sha256(
+                f"{seed}:{name}:{row['public_id']}".encode("utf-8")
+            ).hexdigest()
+            group = "control" if int(digest, 16) % 1000 < threshold else "treated"
+            conn.execute(
+                """
+                INSERT INTO reactivation_holdouts
+                    (run_name, customer_id, group_name, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (name, customer_id, group, now_iso),
+            )
+            assignments.append({"customer_id": customer_id, "group": group})
+        conn.execute("RELEASE SAVEPOINT reactivation_holdout_replace")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT reactivation_holdout_replace")
+            conn.execute("RELEASE SAVEPOINT reactivation_holdout_replace")
+        raise
+    if not caller_transaction:
+        print(
+            json.dumps(
+                {
+                    "ts": now_iso,
+                    "event": "attribution.holdout_split",
+                    "actor": actor,
+                    "run_name": name,
+                    "treated": sum(1 for a in assignments if a["group"] == "treated"),
+                    "control": sum(1 for a in assignments if a["group"] == "control"),
+                    "holdout_pct": holdout_pct,
+                },
+                sort_keys=True,
+            ),
+            file=sys.stdout,
+            flush=True,
         )
-        assignments.append({"customer_id": customer_id, "group": group})
-    conn.commit()
-    print(
-        json.dumps(
-            {
-                "ts": now_iso,
-                "event": "attribution.holdout_split",
-                "actor": actor,
-                "run_name": run_name.strip(),
-                "treated": sum(1 for a in assignments if a["group"] == "treated"),
-                "control": sum(1 for a in assignments if a["group"] == "control"),
-                "holdout_pct": holdout_pct,
-            },
-            sort_keys=True,
-        ),
-        file=sys.stdout,
-        flush=True,
-    )
     return assignments
 
 
