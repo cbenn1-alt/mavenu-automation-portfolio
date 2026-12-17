@@ -958,6 +958,12 @@ def test_reconciliation_reports_preserve_caller_transaction(conn):
     assert ingest_invoices(conn, csv, now=NOW)["inserted"] == 1
     assert reconciliation_summary(conn)["outstanding_cents"] == 1000
     assert sum(b["outstanding_cents"] for b in aging_report(conn, now=NOW)["buckets"].values()) == 1000
+    from mavenu.reconcile import reconciliation_reports
+
+    summary, aging, exceptions = reconciliation_reports(conn, now=NOW)
+    assert summary["outstanding_cents"] == 1000
+    assert sum(b["outstanding_cents"] for b in aging["buckets"].values()) == 1000
+    assert aging["as_of"] == exceptions["as_of"] == NOW.date().isoformat()
     assert conn.in_transaction
     conn.rollback()
     assert list(conn.iterdump()) == original
