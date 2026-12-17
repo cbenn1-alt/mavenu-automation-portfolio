@@ -300,7 +300,7 @@ def test_browser_exception_queue_filters_active_and_terminal_cases_without_mutat
     before = list(conn.iterdump())
 
     def marker(case):
-        return f'/project_q05/exceptions/{case["id"]}">'.encode()
+        return f'>{case["id"]}</a></td>'.encode()
 
     status, _, all_rows = api(app, "GET", page)
     assert status == 200 and all(marker(case) in all_rows for case in cases.values())
@@ -450,7 +450,7 @@ def test_browser_filter_combines_state_and_kind_in_a_mixed_queue(app, conn):
     page = "/project_q05/exceptions"
 
     def marker(case):
-        return f'/project_q05/exceptions/{case["id"]}">'.encode()
+        return f'>{case["id"]}</a></td>'.encode()
 
     before = list(conn.iterdump())
     status, _, combined = api(app, "GET", page, query="state=open&kind=duplicate_payment")
@@ -467,3 +467,29 @@ def test_browser_filter_combines_state_and_kind_in_a_mixed_queue(app, conn):
         status, _, invalid = api(app, "GET", page, query=query)
         assert status == 422 and b"Choose a valid exception kind." in invalid
     assert list(conn.iterdump()) == before
+
+
+def test_exception_navigation_keeps_valid_filters_through_transition(app):
+    load(app)
+    cases = json.loads(api(app, "GET", "/api/reconciliation/exceptions")[2])["exceptions"]
+    case = next(e for e in cases if e["state"] == "open")
+    page = "/project_q05/exceptions"
+    detail = f"{page}/{case['id']}"
+    query = f"state=open&kind={case['kind']}"
+    html_query = query.replace("&", "&amp;")
+    status, _, queue = api(app, "GET", page, query=query)
+    assert status == 200 and f'href="{detail}?{html_query}"'.encode() in queue
+    status, _, body = api(app, "GET", detail, query=query)
+    assert status == 200
+    assert f'href="{page}?{html_query}"'.encode() in body
+    assert f'action="{detail}?{html_query}"'.encode() in body
+    result = wsgi_call_qs(app, "POST", detail, query=query, body=b"to_state=investigating",
+                          content_type="application/x-www-form-urlencoded")
+    assert result[0] == 303 and result[1]["Location"] == f"{detail}?{query}"
+    status, _, body = api(app, "GET", detail, query=query)
+    assert status == 200 and b'class="state">investigating' in body
+    assert f'href="{page}?{html_query}"'.encode() in body
+    assert f'href="{detail}?{html_query}"'.encode() not in api(app, "GET", page, query=query)[2]
+    status, _, body = api(app, "GET", detail, query="state=bogus&kind=&return=unrelated")
+    assert status == 200 and f'href="{page}">← Back to queue'.encode() in body
+    assert b"unrelated" not in body

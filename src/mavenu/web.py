@@ -470,7 +470,7 @@ class App:
             return self.q05_exceptions_page(environ)
         mq = re.fullmatch(r"/project_q05/exceptions/([0-9]+)", path or "")
         if mq and method == "GET":
-            return self.q05_exception_detail(mq.group(1))
+            return self.q05_exception_detail(mq.group(1), environ)
         if mq and method == "POST":
             return self.q05_exception_form(mq.group(1), environ)
         if method == "GET" and path == "/project_q05/reports":
@@ -2397,19 +2397,30 @@ system proposes, never posts.</p>
             conn.close()
         return 303, [("Location", "/project_q05/exceptions")], b""
 
-    def q05_exceptions_page(self, environ):
-        labels = {"all": "All", "open": "Open", "investigating": "Investigating",
+    _Q05_STATES = {"all": "All", "open": "Open", "investigating": "Investigating",
                   "resolved": "Resolved", "written_off": "Written off"}
+    _Q05_KINDS = {"all": "All kinds", "unmatched_invoice": "Unmatched invoice",
+                 "unmatched_payment": "Unmatched payment", "partial_payment": "Partial payment",
+                 "overpaid_invoice": "Overpaid invoice", "duplicate_payment": "Duplicate payment",
+                 "review_candidate": "Review candidate"}
+
+    def _q05_filter_suffix(self, environ):
+        """Carry only known queue values, not an arbitrary return target."""
+        query = dict(parse_qsl(environ.get("QUERY_STRING", ""), keep_blank_values=True))
+        filters = [(key, query[key]) for key, labels in
+                   (("state", self._Q05_STATES), ("kind", self._Q05_KINDS))
+                   if query.get(key) in labels and query[key] != "all"]
+        return "?" + urlencode(filters) if filters else ""
+
+    def q05_exceptions_page(self, environ):
+        labels = self._Q05_STATES
         query = dict(parse_qsl(environ.get("QUERY_STRING", ""), keep_blank_values=True))
         selected = query.get("state", "all")
         if selected not in labels:
             return _html(422, "Invalid exception state",
                          '<p>Choose a valid exception state.</p>'
                          '<p><a href="/project_q05/exceptions">Back to all exceptions</a></p>')
-        kinds = {"all": "All kinds", "unmatched_invoice": "Unmatched invoice",
-                 "unmatched_payment": "Unmatched payment", "partial_payment": "Partial payment",
-                 "overpaid_invoice": "Overpaid invoice", "duplicate_payment": "Duplicate payment",
-                 "review_candidate": "Review candidate"}
+        kinds = self._Q05_KINDS
         selected_kind = query.get("kind", "all")
         if selected_kind not in kinds:
             return _html(422, "Invalid exception kind",
@@ -2440,8 +2451,9 @@ system proposes, never posts.</p>
                 kind=None if selected_kind == "all" else selected_kind)
         finally:
             conn.close()
+        suffix = html.escape(self._q05_filter_suffix(environ))
         rows = "".join(
-            f"<tr><td><a href=\"/project_q05/exceptions/{e['id']}\">{e['id']}</a></td>"
+            f"<tr><td><a href=\"/project_q05/exceptions/{e['id']}{suffix}\">{e['id']}</a></td>"
             f"<td>{html.escape(e['kind'])}</td>"
             f"<td>{html.escape(e['ref_public_id'])}</td>"
             f"<td><span class='state'>{e['state']}</span></td>"
@@ -2463,7 +2475,8 @@ enforced in code; illegal moves are rejected.</p>
 """
         return _html(200, "Q05 — Exception queue", body)
 
-    def q05_exception_detail(self, exc_id: str):
+    def q05_exception_detail(self, exc_id: str, environ):
+        suffix = html.escape(self._q05_filter_suffix(environ))
         conn = self._conn()
         try:
             exc, history = recon_service.exception_detail(conn, int(exc_id))
@@ -2471,7 +2484,7 @@ enforced in code; illegal moves are rejected.</p>
             conn.close()
         allowed = sorted(EXCEPTION_WORKFLOW.allowed_from(exc["state"]))
         buttons = "".join(
-            f"""<form method="post" action="/project_q05/exceptions/{exc['id']}"
+            f"""<form method="post" action="/project_q05/exceptions/{exc['id']}{suffix}"
 style="display:inline"><input type="hidden" name="to_state" value="{s}">
 <button type="submit">{s}</button></form> """
             for s in allowed
@@ -2500,11 +2513,12 @@ style="display:inline"><input type="hidden" name="to_state" value="{s}">
 <h3>History (actor-stamped audit trail)</h3>
 <table><tr><th>From</th><th>To</th><th>Actor</th><th>Detail</th><th>At</th></tr>
 {hist_rows}</table>
-<p><a href="/project_q05/exceptions">← Back to queue</a></p></div>
+<p><a href="/project_q05/exceptions{suffix}">← Back to queue</a></p></div>
 """
         return _html(200, f"Q05 — Exception {exc['id']}", body)
 
     def q05_exception_form(self, exc_id: str, environ: dict):
+        suffix = self._q05_filter_suffix(environ)
         data = dict(parse_qsl(self._read_body(environ).decode("utf-8"), keep_blank_values=True))
         to_state = (data.get("to_state") or "").strip()
         actor = (data.get("actor") or "public-form").strip() or "public-form"
@@ -2517,13 +2531,13 @@ style="display:inline"><input type="hidden" name="to_state" value="{s}">
                 conn.close()
                 return _html(409, "Q05 — Transition rejected",
                              f"<p>Illegal transition: {html.escape(str(exc))}</p>"
-                             f"<p><a href=\"/project_q05/exceptions/{exc_id}\">← Back</a></p>")
+                             f"<p><a href=\"/project_q05/exceptions/{exc_id}{html.escape(suffix)}\">← Back</a></p>")
         finally:
             try:
                 conn.close()
             except Exception:
                 pass
-        return 303, [("Location", f"/project_q05/exceptions/{exc_id}")], b""
+        return 303, [("Location", f"/project_q05/exceptions/{exc_id}{suffix}")], b""
 
     def q05_reports_page(self):
         conn = self._conn()
