@@ -51,7 +51,7 @@ from . import dispatch as dispatch_service
 from . import dispatch_model as dispatch_model
 from .booking_agent import BookingError, DemoBookingAdapter
 from .classifier import DeterministicDemoClassifier
-from .dialogue import ScriptedDemoPolicy
+from .dialogue import DAY_NAMES, DAY_PARTS, ScriptedDemoPolicy
 from .config import Settings
 from .db import get_connection, run_migrations
 from .events import log_system_event
@@ -2077,14 +2077,30 @@ startConv();
                 '<span role="status"></span>'
             )
 
+        allowed_windows = {"today", "tomorrow", "next week", *DAY_NAMES, *DAY_PARTS,
+                           *(f"{day} {part}" for day in DAY_NAMES for part in DAY_PARTS)}
+
+        def context(handoff):
+            slots = handoff["slots"]
+            service = slots.get("service")
+            window = slots.get("window")
+            parts = [f"Service: {service}" if service in SERVICES else "Service not captured",
+                     f"Window: {window}" if window in allowed_windows else
+                     "Window captured" if window else "Window not captured",
+                     "ZIP captured" if slots.get("location") else "ZIP not captured",
+                     "Contact captured" if slots.get("contact_name") or slots.get("contact_phone")
+                     else "Contact not captured",
+                     f"Transcript entries: {len(handoff['transcript'])}"]
+            return "<br>".join(parts)
+
         rows = "".join(
             f"<tr><td>{h['id']}</td>"
             f"<td><a href=\"/api/booking-agent/conversations/{h['conversation_public_id']}\">"
             f"{h['conversation_public_id']}</a></td>"
             f"<td>{h['reason']}</td><td>{h['status']}</td>"
-            f"<td>{h['created_at']}</td><td>{action(h)}</td></tr>"
+            f"<td>{context(h)}</td><td>{h['created_at']}</td><td>{action(h)}</td></tr>"
             for h in queue
-        ) or f"<tr><td colspan='6'>No {selected} handoffs. Synthetic demo data only.</td></tr>"
+        ) or f"<tr><td colspan='7'>No {selected} handoffs. Synthetic demo data only.</td></tr>"
         filters = " · ".join(
             f'<a href="/project_q04/handoffs?status={name}">{name.capitalize()}</a>'
             if name != selected else f"<strong>{name.capitalize()}</strong>"
@@ -2093,9 +2109,9 @@ startConv();
         body = f"""
 <div class="card"><h2>Q04 — Human handoff queue</h2>
 <p>Show: {filters}</p>
-<p>Escalation packages: masked transcript + extracted slots + reason.
+<p>Captured context uses the saved handoff snapshot. Contact details are not shown in the queue.
 Actions use the status shown when you opened this page. Refresh to see later changes.</p>
-<table id="q04-handoff-queue"><tr><th>ID</th><th>Conversation</th><th>Reason</th><th>Status</th><th>Created</th><th>Action</th></tr>
+<table id="q04-handoff-queue"><tr><th>ID</th><th>Conversation</th><th>Reason</th><th>Status</th><th>Captured context</th><th>Created</th><th>Action</th></tr>
 {rows}</table></div>"""
         body += """
 <script>""" + self._Q04_REQUEST_SCRIPT + """

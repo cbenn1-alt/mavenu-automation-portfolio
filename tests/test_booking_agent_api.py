@@ -466,3 +466,32 @@ def test_terminal_booking_changes_return_shared_guidance_without_mutation(app, c
         assert status == 409
         assert json.loads(body)["error"]["message"].endswith(guidance)
         assert list(conn.iterdump()) == before
+
+
+def test_handoff_queue_shows_captured_work_context_without_contact_details(app, conn):
+    class NoAvailabilityFixture:
+        name = "local synthetic fixture"
+
+        def get_availability(self, window_hint):
+            return []
+
+        def create_booking(self, payload):
+            raise AssertionError("No availability should never reach booking.")
+
+    app.q04_booking_adapter = NoAvailabilityFixture()
+    pid = _start(app)["public_id"]
+    path = f"/api/booking-agent/conversations/{pid}/turns"
+    for text in HAPPY[:-1]:
+        status, _, body = _post(app, path, {"text": text})
+        assert status == 200
+    assert json.loads(body)["handoff"] is True
+    before = list(conn.iterdump())
+    status, _, page = _get(app, "/project_q04/handoffs")
+    assert status == 200
+    assert b"Captured context" in page
+    assert b"Service: hvac" in page
+    assert b"ZIP captured" in page and b"58102" not in page
+    assert b"Contact captured" in page and b"Transcript entries:" in page
+    assert b"Window: Tuesday morning" in page or b"Window: tuesday morning" in page
+    assert HAPPY[3].encode() not in page and HAPPY[4].encode() not in page
+    assert list(conn.iterdump()) == before
