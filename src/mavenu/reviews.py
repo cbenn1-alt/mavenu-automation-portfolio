@@ -688,6 +688,39 @@ def _review_snapshot(conn: sqlite3.Connection):
         raise
 
 
+def list_reviews(conn: sqlite3.Connection, *, sentiment: str = "",
+                 limit: int = 500) -> list[dict]:
+    """Filter before limiting and fetch tags only for the selected reviews."""
+    if not 1 <= limit <= 500:
+        raise ValueError("Review limit must be between 1 and 500.")
+    sql = """SELECT r.id, r.source, r.external_id, r.stars, r.title, r.body,
+                    r.reviewed_at, r.author_mask, r.ingested_at, q.queue,
+                    q.severity, q.status AS qstatus, q.sla_due_at
+             FROM reviews r LEFT JOIN review_queues q ON q.review_id = r.id"""
+    params = []
+    if sentiment:
+        sql += """ WHERE EXISTS (SELECT 1 FROM review_tags t
+                                  WHERE t.review_id = r.id AND t.kind = 'sentiment'
+                                    AND t.label = ?)"""
+        params.append(sentiment)
+    sql += " ORDER BY r.id DESC LIMIT ?"
+    with _review_snapshot(conn):
+        rows = {r["id"]: {**dict(r), "tags": []}
+                for r in conn.execute(sql, [*params, limit])}
+        if rows:
+            refs = ",".join("?" for _ in rows)
+            for tag in conn.execute(
+                "SELECT review_id, kind, label, confidence, lexicon_version "
+                f"FROM review_tags WHERE review_id IN ({refs}) ORDER BY id",
+                tuple(rows),
+            ):
+                review_id = tag["review_id"]
+                rows[review_id]["tags"].append(
+                    {k: tag[k] for k in ("kind", "label", "confidence", "lexicon_version")}
+                )
+    return list(rows.values())
+
+
 def dashboard_snapshot(
     conn: sqlite3.Connection, now: Optional[datetime] = None,
 ) -> tuple[dict, dict, int]:

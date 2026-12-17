@@ -76,3 +76,7 @@
   the `ReviewTagger` protocol is the seam a real model would use.
 - Notifications (email/SMS) for SLA breaches — escalation is recorded,
   not delivered.
+
+Review list filters apply before the recent-result limit (200 on the browser
+page, 500 in JSON). Each list reads review rows, queue state, and the selected
+reviews' tags from one database snapshot.
