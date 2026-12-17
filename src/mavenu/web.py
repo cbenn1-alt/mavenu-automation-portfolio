@@ -2368,7 +2368,10 @@ system proposes, never posts.</p>
                 "columns": "Remove cells beyond the number of CSV headers.",
             }
             errors = result["errors"]
-            notices = {"Summary": f"{len(errors)} issue(s); {result['inserted']} inserted."}
+            file_rejected = any("fatal" in issue for issue in errors)
+            summary = ("File rejected; no rows imported." if file_rejected
+                       else f"{len(errors)} issue(s); {result['inserted']} inserted.")
+            notices = {"Summary": summary}
             for issue in errors[:10]:
                 if "fatal" in issue:
                     message = issue["fatal"]

@@ -41,8 +41,12 @@ For the copy-paste walkthrough and expected totals, see [the demo](DEMO.md).
    note stay intact. An invoice ID reused with a different customer, amount,
    issue date or due date is also rejected without replacing the original.
    Verify corrections against the source instead of assigning a new ID to
-   force an import. Other valid rows still import. The API returns
-   structured import counts and row issues.
+   force an import. Other valid rows still import when only individual
+   records are invalid. If the CSV parser rejects the entire file (for
+   example, an unfinished quoted field), nothing from that upload is
+   imported, and no duplicate-payment case from it is retained. Previously
+   stored rows stay intact. Correct the file before re-uploading. The API
+   returns structured import counts and row issues.
 2. **Match:** press "Run match" (or `POST /api/reconciliation/run-match`).
    The exact pass runs, then the fuzzy pass; the open-exception queue is
    rebuilt idempotently.
