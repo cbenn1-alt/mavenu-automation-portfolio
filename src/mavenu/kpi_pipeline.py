@@ -679,7 +679,20 @@ def _agg_inputs(agg: dict) -> dict:
 
 
 def get_drilldown(conn: sqlite3.Connection, kpi_value_id: int) -> dict:
-    """Return a KPI value with every staging row that fed it."""
+    """Return a KPI value and its staging lineage from one read snapshot."""
+    conn.execute("SAVEPOINT kpi_drilldown")
+    try:
+        result = _drilldown_snapshot(conn, kpi_value_id)
+        conn.execute("RELEASE SAVEPOINT kpi_drilldown")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT kpi_drilldown")
+            conn.execute("RELEASE SAVEPOINT kpi_drilldown")
+        raise
+    return result
+
+
+def _drilldown_snapshot(conn: sqlite3.Connection, kpi_value_id: int) -> dict:
     value = conn.execute(
         """SELECT v.*, d.name AS def_name, d.version AS def_version,
                   l.code AS location_code
