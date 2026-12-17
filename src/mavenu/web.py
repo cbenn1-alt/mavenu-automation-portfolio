@@ -2442,7 +2442,7 @@ system proposes, never posts.</p>
             for kind, label in kinds.items()
         )
         empty = ("No exceptions match the selected filters." if selected_kind != "all" else
-                 "Queue is empty — ingest CSVs and run the matcher." if selected == "all" else
+                 "Queue is empty. Use Reports to verify reconciliation totals." if selected == "all" else
                  f"No exceptions match the {labels[selected].lower()} filter.")
         conn = self._conn()
         try:
