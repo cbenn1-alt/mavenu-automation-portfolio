@@ -735,7 +735,8 @@ def dashboard_stats(conn: sqlite3.Connection, *, now: Optional[datetime] = None)
     - recovery_rate: booked / total missed calls
     - contact_rate: (connected + booked) / total missed calls
     - median_time_to_callback_minutes: median(missed_at -> first attempted)
-      over calls that have been attempted
+      over calls with nonnegative elapsed time; attempts with clock skew
+      still count toward attempted_calls
     All totals are read from one SQLite snapshot and reconcile with source rows.
     """
     conn.execute("SAVEPOINT missed_call_dashboard")
@@ -772,10 +773,11 @@ def _dashboard_stats(conn: sqlite3.Connection) -> dict:
         GROUP BY m.id
         """
     ).fetchall()
-    ttcb = [
+    elapsed_minutes = (
         (_parse_ts(r["first_attempt"]) - _parse_ts(r["missed_at"])).total_seconds() / 60.0
         for r in first_attempts
-    ]
+    )
+    ttcb = [minutes for minutes in elapsed_minutes if minutes >= 0]
 
     high_urgency_pending = conn.execute(
         "SELECT COUNT(*) AS c FROM missed_calls WHERE state = 'pending' AND urgency_score >= 0.7"
@@ -792,5 +794,5 @@ def _dashboard_stats(conn: sqlite3.Connection) -> dict:
         "median_time_to_callback_minutes": (
             round(_median(ttcb), 2) if ttcb else None
         ),
-        "attempted_calls": len(ttcb),
+        "attempted_calls": len(first_attempts),
     }
