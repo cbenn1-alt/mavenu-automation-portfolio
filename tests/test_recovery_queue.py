@@ -526,3 +526,26 @@ def test_dashboard_api_callback_median_separates_invalid_time_from_attempt(app, 
         stats = json.loads(body)
         assert stats["attempted_calls"] == index
         assert stats["median_time_to_callback_minutes"] == (None, 60)[index - 1]
+
+
+def test_dashboard_page_pins_ingestion_health_and_metrics_to_same_snapshot(app, conn, monkeypatch):
+    monkeypatch.setattr(mc, "_now_or", lambda now: T0 if now is None else now)
+    original = mc.ingestion_lag_report
+    committed = False
+
+    def lag_after_first_ingest(reader, **kwargs):
+        nonlocal committed
+        if not committed:
+            mc.ingest_event(conn, {"timestamp": ts(0), "caller_id": "7015550101"}, now=T0)
+            committed = True
+        return original(reader, **kwargs)
+
+    monkeypatch.setattr(mc, "ingestion_lag_report", lag_after_first_ingest)
+    status, _, before = wsgi_call(app, "GET", "/project_q01/dashboard")
+    assert status == 200 and committed
+    assert b"<th>Total missed calls</th><th>0</th>" in before
+    assert b"No calls ingested yet." in before
+    status, _, after = wsgi_call(app, "GET", "/project_q01/dashboard")
+    assert status == 200
+    assert b"<th>Total missed calls</th><th>1</th>" in after
+    assert b"Ingestion feed is current." in after
