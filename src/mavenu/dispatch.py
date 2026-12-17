@@ -67,6 +67,7 @@ from typing import Any, Mapping, Optional, Protocol
 
 from .db import utcnow_iso
 from .dispatch_model import (
+    JOB_ID_MAX_CHARS,
     INF_NO_FEASIBLE_SLOT,
     INF_NO_SHIFT_OVERLAP,
     INF_NO_SKILLED_TECH,
@@ -340,6 +341,15 @@ def verify_solution(techs: list[Tech], jobs: list[Job],
 # Greedy + local-improvement policy
 # ---------------------------------------------------------------------------
 
+def solver_option_errors(lateness_weight: Any, max_passes: Any) -> dict[str, str]:
+    errors = {}
+    if not _finite_score_number(lateness_weight) or lateness_weight < 0:
+        errors["lateness_weight"] = "Must be a finite non-negative number."
+    if type(max_passes) is not int or max_passes < 0:
+        errors["max_passes"] = "Must be a non-negative integer."
+    return errors
+
+
 class GreedyLocalImprovementPolicy:
     """Default heuristic: greedy construction + relocate/swap improvement.
 
@@ -351,10 +361,9 @@ class GreedyLocalImprovementPolicy:
 
     def __init__(self, lateness_weight: float = DEFAULT_LATENESS_WEIGHT,
                  max_passes: int = 20):
-        if lateness_weight < 0:
-            raise ValueError("lateness_weight must be >= 0")
-        if max_passes < 0:
-            raise ValueError("max_passes must be >= 0")
+        errors = solver_option_errors(lateness_weight, max_passes)
+        if errors:
+            raise ValueError(str(ValidationError(errors)))
         self.lateness_weight = lateness_weight
         self.max_passes = max_passes
 
@@ -1016,6 +1025,17 @@ def latest_run_id(conn: sqlite3.Connection) -> Optional[int]:
 def seed_demo(conn: sqlite3.Connection, seed: int = 7, n_techs: int = 6,
               n_jobs: int = 24, actor: str = "demo") -> dict:
     """Load a deterministic synthetic demo day (techs + jobs)."""
+    errors = {}
+    # Keep generated IDs valid for both the technician and job prefixes.
+    seed_width = JOB_ID_MAX_CHARS - len("job--500")
+    if type(seed) is not int or not -(10 ** (seed_width - 1)) < seed < 10 ** seed_width:
+        errors["seed"] = "Must be an integer that fits in a generated fixture ID."
+    if type(n_techs) is not int or not 1 <= n_techs <= 50:
+        errors["n_techs"] = "Must be an integer between 1 and 50."
+    if type(n_jobs) is not int or not 1 <= n_jobs <= 500:
+        errors["n_jobs"] = "Must be an integer between 1 and 500."
+    if errors:
+        raise ValidationError(errors)
     tech_dicts, job_dicts = synthetic_day(seed, n_techs, n_jobs)
     created_techs = sum(
         1 for t in tech_dicts

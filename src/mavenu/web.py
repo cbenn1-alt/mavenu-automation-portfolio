@@ -1577,18 +1577,26 @@ baseline, honors dispatcher pins, and records the infeasibility report.</p></div
 
     def q09_seed_submit(self, environ: dict):
         data = self._q09_form(environ)
-        try:
-            seed = int(data.get("seed") or 7)
-            n_techs = int(data.get("n_techs") or 6)
-            n_jobs = int(data.get("n_jobs") or 24)
-            if not (1 <= n_techs <= 50 and 1 <= n_jobs <= 500):
-                raise ValueError("out of range")
-        except ValueError as exc:
-            return self._q09_error(exc)
+        options = {}
+        errors = {}
+        for field, default in (("seed", 7), ("n_techs", 6), ("n_jobs", 24)):
+            raw = data.get(field)
+            if raw in (None, ""):
+                options[field] = default
+            elif re.fullmatch(r"[+-]?[0-9]+", raw.strip()):
+                try:
+                    options[field] = int(raw)
+                except ValueError:
+                    errors[field] = "Must be an integer."
+            else:
+                errors[field] = "Must be an integer."
+        if errors:
+            return self._q09_error(ValidationError(errors))
         conn = self._conn()
         try:
-            dispatch_service.seed_demo(conn, seed=seed, n_techs=n_techs,
-                                       n_jobs=n_jobs, actor="web-form")
+            dispatch_service.seed_demo(conn, **options, actor="web-form")
+        except ValidationError as exc:
+            return self._q09_error(exc)
         finally:
             conn.close()
         return 303, [("Location", "/project_q09")], b""
@@ -1719,9 +1727,9 @@ honored as a hard constraint by the next solve.</p></div>
         conn = self._conn()
         try:
             result = dispatch_service.seed_demo(
-                conn, seed=int(data.get("seed", 7)),
-                n_techs=int(data.get("n_techs", 6)),
-                n_jobs=int(data.get("n_jobs", 24)),
+                conn, seed=data.get("seed", 7),
+                n_techs=data.get("n_techs", 6),
+                n_jobs=data.get("n_jobs", 24),
                 actor=str(data.get("actor") or "api"))
         finally:
             conn.close()
@@ -1763,9 +1771,13 @@ honored as a hard constraint by the next solve.</p></div>
 
     def api_dispatch_run(self, environ: dict):
         data = self._read_json(environ)
+        weight = data.get("lateness_weight", dispatch_service.DEFAULT_LATENESS_WEIGHT)
+        passes = data.get("max_passes", 20)
+        errors = dispatch_service.solver_option_errors(weight, passes)
+        if errors:
+            raise ValidationError(errors)
         policy = dispatch_service.GreedyLocalImprovementPolicy(
-            lateness_weight=float(data.get("lateness_weight", 0.5)),
-            max_passes=int(data.get("max_passes", 20)))
+            lateness_weight=weight, max_passes=passes)
         conn = self._conn()
         try:
             summary = dispatch_service.run_solver(
