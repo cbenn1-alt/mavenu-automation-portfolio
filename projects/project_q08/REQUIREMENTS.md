@@ -90,3 +90,6 @@ Review natural keys are nonblank strings with surrounding whitespace removed.
 Optional ratings may be null or blank; supplied ratings must be integers from
 1 to 5. Textual integers are supported for CSV imports. Fractional and
 non-finite numbers and booleans are not ratings.
+
+A draft decision must be explicit. Omitting the browser choice or sending an
+unrecognized value leaves the draft and its audit trail unchanged.

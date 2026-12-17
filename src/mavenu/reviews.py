@@ -626,6 +626,8 @@ def decide_draft(
     human to copy and send manually", which is the whole point: the system
     never posts responses itself.
     """
+    if type(approve) is not bool:
+        raise ReviewError("Decision must explicitly approve or reject the draft.")
     nested = conn.in_transaction
     conn.execute("SAVEPOINT review_draft_decision" if nested else "BEGIN IMMEDIATE")
     try:

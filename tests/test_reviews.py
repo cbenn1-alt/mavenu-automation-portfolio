@@ -821,3 +821,12 @@ def test_review_validation_preserves_optional_textual_and_integer_ratings(stars,
     raw["source"] = " test "
     normalized = normalize_event(raw)
     assert (normalized["source"], normalized["external_id"], normalized["stars"]) == ("test", "rating", expected)
+
+
+def test_draft_service_refuses_implicit_boolean(conn):
+    rid = ingest_event(conn, _event("decision-review"), now=T0)["review_id"]
+    draft = generate_draft(conn, rid)
+    with pytest.raises(ReviewError, match="explicitly"):
+        decide_draft(conn, draft["draft_id"], "reject", "fixture reviewer")
+    assert conn.execute("SELECT status FROM review_drafts").fetchone()[0] == "draft"
+    assert decide_draft(conn, draft["draft_id"], True, "fixture reviewer")["status"] == "approved"
