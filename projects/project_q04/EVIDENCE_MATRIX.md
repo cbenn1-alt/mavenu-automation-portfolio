@@ -15,16 +15,17 @@ estimate. Status vocabulary: `Implemented`, `Tested`, `Simulated`, `Demo`
 | Max-turn cap 16, never exceeded in fuzzed conversations | Implemented, Tested | `test_fuzz_conversations_never_exceed_turn_cap_and_stay_consistent` (2,000 seeded conversations, `turn_count ≤ 16`); `test_max_turn_cap_hands_off_and_is_never_exceeded`; boundary test at `MAX_TURNS - 3` |
 | Booking behind `BookingAdapter` protocol; availability only from adapter | Implemented, Tested | `booking_agent.BookingAdapter`, `DemoBookingAdapter`; `test_availability_comes_only_from_adapter` (marker strings verbatim in prompt) |
 | Zero bookings without adapter confirmation | Tested | `test_no_booking_written_when_adapter_create_fails`; `test_no_availability_from_adapter_hands_off_without_booking`; `test_zero_bookings_without_adapter_confirmation` (mixed-run reconciliation) |
-| Handoff escalation packages to human queue (claim/resolve) | Implemented, Tested | `booking_agent._escalate`, `handoff_queue`, `set_handoff_status`; `test_handoff_status_transitions`; API tests; `/project_q04/handoffs` page |
+| Synthetic handoff triage: find, claim, and resolve the same case | Implemented, Tested | `test_handoff_status_transitions`, `test_handoff_expected_status_prevents_stale_operator_update`, and `test_browser_handoff_actions_send_displayed_state_and_never_retry`. Stale status does not overwrite the case; browser verifies the response rather than retrying. |
 | Caller PII masked at write time | Implemented, Tested | `dialogue.mask_text`, `mask_slot_value`; `test_mask_phone_digits`, `test_mask_text_redacts_phone_and_email`, `test_caller_turns_and_slots_stored_masked` |
 | 90-day transcript retention purge | Implemented, Tested | `booking_agent.purge_old_conversations`; `test_purge_old_conversations`, `test_purge_keeps_recent_conversations` |
 | Migration rollback tested for real | Implemented, Tested | `006_booking_agent.down.sql`; `test_migration_006_down_step_rolls_back_for_real` (run 2026-10-23) |
-| Chat demo page + JSON API | Implemented, Tested | `web.py` `/project_q04*` + `/api/booking-agent/*`; 8 API tests; page-render tests incl. synthetic banner |
+| Chat demo page + JSON API | Implemented, Tested | `web.py` `/project_q04*` + `/api/booking-agent/*`; `tests/test_booking_agent_api.py` covers WSGI entry points and executes emitted demo JavaScript in a synthetic Node harness |
 | Scripted policy, NOT a language model; "AI" = automation architecture | Simulated (labeled) | README honest-status banner; greeting self-identifies as automated; `ScriptedDemoPolicy` docstring; DEMO.md |
 | Demo booking adapter (invented slots, SQLite) — no real scheduling integration | Simulated (labeled) | README banner; `DemoBookingAdapter` docstring; bookings page copy |
 | All conversations/contacts/bookings synthetic | Demo | Fictional fixtures; SYNTHETIC DEMO DATA banner in `web.py`; masking tests use synthetic numbers |
 | No production deployment / no real users / no real bookings | — (not claimed) | Honest-status banner; no such claim anywhere |
-| P01/P02/Q01/Q02/Q03 regression-free | Tested | Full suite `532 passed` 2026-10-23 (TEST_RESULTS.md) |
+| Synthetic service regression coverage | Tested | Run the full repository test suite; the [service workflow](../../.github/workflows/webhook-validation.yml) also runs Q04 service and WSGI tests. Historical runs in TEST_RESULTS.md describe the revision tested, not a standing guarantee. |
+| Chat request wait limit; no retry of unconfirmed turns | Implemented, Tested | `test_browser_chat_serializes_turns_and_stops_on_unknown_outcome` exercises a response-body stall with controlled timers. The browser stops waiting and preserves the draft; this does not prove server cancellation. |
 
 ## Claim-grade summary
 
