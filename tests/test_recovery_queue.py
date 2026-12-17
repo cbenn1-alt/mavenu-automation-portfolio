@@ -499,3 +499,30 @@ def test_q01_browser_outcome_requires_explicit_selection(app):
     assert after["state"] == "attempted"
     assert len(after["events"]) == len(before["events"]) + 1
     assert after["events"][-1]["event_type"] == "call.attempted"
+
+
+def test_dashboard_callback_median_ignores_future_stamped_call_but_counts_attempt(conn):
+    for index, age in enumerate((-2, 0, 2), 1):
+        mc.ingest_event(conn, {"timestamp": ts(age), "caller_id": f"701555010{index}"}, now=T0)
+        mc.log_outcome(conn, f"MC-{index:06}", "attempted", "operator", now=T0)
+        stats = mc.dashboard_stats(conn)
+        assert stats["total"] == stats["attempted_calls"] == index
+        assert stats["by_state"] == {"attempted": index}
+        assert stats["recovery_rate"] == stats["contact_rate"] == 0
+        assert stats["median_time_to_callback_minutes"] == (None, 0, 60)[index - 1]
+
+
+def test_dashboard_api_callback_median_separates_invalid_time_from_attempt(app, monkeypatch):
+    monkeypatch.setattr(mc, "_now_or", lambda now: T0 if now is None else now)
+    for index, age in enumerate((-1, 1), 1):
+        status, _, _ = json_call(app, "POST", "/api/missed-calls",
+                                 {"timestamp": ts(age), "caller_id": f"701555010{index}"})
+        assert status == 201
+        status, _, _ = json_call(app, "POST", f"/api/missed-calls/MC-{index:06}/outcome",
+                                {"to_state": "attempted", "actor": "operator"})
+        assert status == 200
+        status, _, body = json_call(app, "GET", "/api/missed-calls/dashboard")
+        assert status == 200
+        stats = json.loads(body)
+        assert stats["attempted_calls"] == index
+        assert stats["median_time_to_callback_minutes"] == (None, 60)[index - 1]

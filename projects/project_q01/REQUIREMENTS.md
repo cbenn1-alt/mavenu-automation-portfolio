@@ -83,7 +83,9 @@ call records** — no telephony integration.
 - FR-7.1 Metrics: total missed calls, counts by state, recovery rate
   (booked/total), contact rate ((connected+booked)/total), median
   time-to-callback (missed_at → first attempt), escalated count,
-  high-urgency-pending count.
+  high-urgency-pending count. The median excludes negative elapsed intervals
+  (e.g. clock skew), retains zero, and is unavailable without a valid interval.
+  Such calls still contribute to attempted-call and lifecycle counts.
 - FR-7.2 Every total reconciles to source rows from one SQLite read snapshot.
   Tests independently recompute totals and verify coherent metrics across a
   concurrent commit. A dashboard read never commits a caller transaction.
