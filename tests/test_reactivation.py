@@ -783,3 +783,31 @@ def test_customer_creation_rolls_back_id_and_audit_and_preserves_caller(conn, mo
     assert rx.list_customers(conn) == []
     assert rx.customer_events(conn, pending["id"]) == []
     assert make_customer(conn)["public_id"] == "CUS-000001"
+
+
+def test_suppression_audit_keeps_decision_and_events_on_one_snapshot(conn, settings, monkeypatch):
+    from mavenu.db import get_connection
+
+    cid = make_customer(conn)["id"]
+    rx.set_suppression(conn, cid, active_job=True, now=NOW)
+    before = rx.suppression_audit(conn, now=NOW)
+    assert before["suppressed_count"] == 1
+    original = rx.list_customers
+
+    def interleave(reader, **options):
+        rows = original(reader, **options)
+        writer = get_connection(settings.db_path)
+        try:
+            rx.set_suppression(writer, cid, active_job=False, now=NOW)
+        finally:
+            writer.close()
+        return rows
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rx, "list_customers", interleave)
+        assert rx.suppression_audit(conn, now=NOW) == before
+        assert not conn.in_transaction
+    after = rx.suppression_audit(conn, now=NOW)
+    assert after["suppressed_count"] == 0
+    assert len(after["events"]) == len(before["events"]) + 1
+    assert after["events"][0]["event_type"] == "customer.suppression_set"

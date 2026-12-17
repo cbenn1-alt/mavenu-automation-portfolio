@@ -141,3 +141,7 @@ a failed audit leaves no customer behind and does not commit caller work.
 The reactivation browser outbox and its API read queue rows and local attempt
 history from the same snapshot. Existing independent limits, order and
 fields remain unchanged. The standard adapter still sends nothing.
+
+The suppression audit reads customer controls, outbox statuses and recent
+events together. Queued rows can await a suppression check at flush, and
+historical attempts are preserved rather than retroactively erased.

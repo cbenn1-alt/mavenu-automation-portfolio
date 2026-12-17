@@ -968,13 +968,17 @@ def segment_report(conn: sqlite3.Connection) -> dict:
 
 def suppression_audit(conn: sqlite3.Connection, *, now: Optional[datetime] = None,
                       limit: int = 500) -> dict:
-    """Every currently-suppressed customer, its reason, and the audit trail.
+    """Read suppression reasons, current outbox statuses and recent audit events.
 
-    Used to prove the absolute-suppression guarantee: any customer with a
-    flag is listed with the reason, and zero of them may hold queued or
-    sent outbox rows (asserted in tests).
+    A newly suppressed customer may still have queued rows awaiting a flush,
+    and earlier stub attempts remain historical evidence.
     """
     now_dt = _now_or(now)
+    with _reactivation_read(conn):
+        return _suppression_audit(conn, now_dt, limit)
+
+
+def _suppression_audit(conn: sqlite3.Connection, now_dt: datetime, limit: int) -> dict:
     customers: list[dict] = []
     for customer in list_customers(conn, limit=10_000):
         reason = suppression_reason(customer, now_dt)
