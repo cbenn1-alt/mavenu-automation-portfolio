@@ -299,21 +299,22 @@ def create_customer(
     if errors:
         raise ValidationError(errors)
     now_iso = _now_iso(now)
-    public_id = _next_public_id(conn)
-    cur = conn.execute(
-        """
-        INSERT INTO reactivation_customers
-            (public_id, customer_name, created_at, updated_at)
-        VALUES (?, ?, ?, ?)
-        """,
-        (public_id, name, now_iso, now_iso),
-    )
-    conn.commit()
-    customer = get_customer(conn, cur.lastrowid)
-    _record_event(
-        conn, customer["id"], "customer.created", actor,
-        {"public_id": public_id}, created=now_iso,
-    )
+    caller_transaction = conn.in_transaction
+    with _reactivation_write(conn):
+        public_id = _next_public_id(conn)
+        cur = conn.execute(
+            """
+            INSERT INTO reactivation_customers
+                (public_id, customer_name, created_at, updated_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (public_id, name, now_iso, now_iso),
+        )
+        customer = get_customer(conn, cur.lastrowid)
+        detail = {"public_id": public_id}
+        event_id = _insert_event(conn, customer["id"], "customer.created", actor, detail, now_iso)
+    if not caller_transaction:
+        _print_event(event_id, customer["id"], "customer.created", actor, detail, now_iso)
     return customer
 
 
