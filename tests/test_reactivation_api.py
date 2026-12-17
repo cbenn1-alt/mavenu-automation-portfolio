@@ -286,3 +286,36 @@ def test_holdout_browser_redirect_preserves_every_character_of_run_name(app):
         "window_end": "2026-10-31T23:59:59Z",
     })
     assert status == 200 and b"North &amp; South + Fall #1 = Demo" in body
+
+
+def test_holdout_rejects_invalid_percentages_without_replacing_existing_cohort(app, settings):
+    from mavenu import attribution as attr
+    from mavenu.db import get_connection
+
+    customer = _seed_customer(app)
+    run_name = "keep-existing-cohort"
+    assert _post(app, "/api/reactivation/holdout", {
+        "run_name": run_name, "holdout_pct": "25", "customer_ids": [customer["id"]],
+    })[0] == 200
+    # Browser selects scored customers by default; with no score it would clear
+    # this existing cohort if an invalid percentage silently fell back to 20.
+    reader = get_connection(settings.db_path)
+    try:
+        initial = attr.holdout_groups(reader, run_name)
+        assert sum(map(len, initial.values())) == 1
+        for pct in ("not numeric", "nan", "inf", "0", "100", "-1"):
+            status, _, body = wsgi_call(
+                app, "POST", "/project_q03/holdout",
+                urlencode({"run_name": run_name, "holdout_pct": pct}).encode(),
+                content_type="application/x-www-form-urlencoded",
+            )
+            assert status == 422 and b"holdout_pct" in body
+            assert attr.holdout_groups(reader, run_name) == initial
+        for pct in (False, True, None, [], "nan", "inf", 0, 100, -1, "not numeric"):
+            status, _, body = _post(app, "/api/reactivation/holdout", {
+                "run_name": run_name, "holdout_pct": pct, "customer_ids": [],
+            })
+            assert status == 422 and b"holdout_pct" in body
+            assert attr.holdout_groups(reader, run_name) == initial
+    finally:
+        reader.close()

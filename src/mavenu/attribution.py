@@ -51,6 +51,19 @@ def _now_iso(now: Optional[datetime]) -> str:
     return (now or datetime.now(timezone.utc)).isoformat()
 
 
+def holdout_fraction(value: object) -> float:
+    """Validate a browser/API percentage and convert it to a split fraction."""
+    try:
+        if type(value) not in (int, float, str):
+            raise TypeError
+        fraction = float(value) / 100.0
+        if not 0.0 < fraction < 1.0:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        raise ValidationError({"holdout_pct": "Enter a percentage greater than 0 and less than 100."}) from None
+    return fraction
+
+
 def split_holdout(
     conn: sqlite3.Connection,
     run_name: str,
