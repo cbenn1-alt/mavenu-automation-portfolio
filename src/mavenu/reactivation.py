@@ -759,8 +759,17 @@ def _queue_customer_touches(
             skipped.append({"public_id": public_id, "reason": "frequency_cap"})
             break
         try:
-            subject = render_touch(step["subject"], context)
-            body = render_touch(step["body"], context)
+            if last is None:
+                subject = "Home service help, if you need it"
+                body = render_touch(
+                    "Hi {{customer_name}},\n\nIf you need help planning a home-service visit, "
+                    "reply and the team can help. No action is needed if you're all set.\n\n"
+                    + DEMO_FOOTER,
+                    context,
+                )
+            else:
+                subject = render_touch(step["subject"], context)
+                body = render_touch(step["body"], context)
         except TouchRenderError as exc:
             skipped.append(
                 {"public_id": public_id,
