@@ -395,15 +395,18 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const id = process.argv[1];
 const code = require("node:fs").readFileSync(0, "utf8");
-async function scenario(expectedStatus, nextStatus, response, message, timesOut = false) {
+async function scenario(expectedStatus, nextStatus, response, message, timesOut = false, destination = null) {
   let requests = 0;
-  const note = {textContent: ""};
+  const note = {textContent: "", children: [], appendChild(x) { this.children.push(x); }};
   const button = {
     disabled: false, dataset: {handoffId: id, expectedStatus, nextStatus},
     nextElementSibling: note,
     addEventListener(name, handler) { assert.equal(name, "click"); this.click = handler; }
   };
-  const document = {querySelectorAll() { return [button]; }};
+  const document = {
+    querySelectorAll() { return [button]; },
+    createElement(tag) { assert.equal(tag, "a"); return {}; }
+  };
   async function fetch(url, options) {
     requests++;
     assert.equal(url, "/api/booking-agent/handoffs/" + id);
@@ -429,6 +432,11 @@ async function scenario(expectedStatus, nextStatus, response, message, timesOut 
   await pending;
   assert.equal(expire, null);
   assert.equal(note.textContent, message);
+  assert.equal(note.children.length, destination ? 1 : 0);
+  if (destination) {
+    assert.equal(note.children[0].href, "/project_q04/handoffs?status=" + destination);
+    assert.equal(note.children[0].textContent, "Open " + destination + " handoffs");
+  }
   assert.equal(button.disabled, true);
   await button.click();
   assert.equal(requests, 1);
@@ -437,7 +445,9 @@ async function scenario(expectedStatus, nextStatus, response, message, timesOut 
   await scenario("open", "claimed", () => ({status: 409}),
     "Status changed since this page loaded. Refresh before acting.");
   await scenario("claimed", "resolved", () => ({status: 200, json: async () => ({id: +id, status: "resolved"})}),
-    "Saved. Refresh to update this view.");
+    "Saved. ", false, "resolved");
+  await scenario("open", "claimed", () => ({status: 200, json: async () => ({id: +id, status: "claimed"})}),
+    "Saved. ", false, "claimed");
   await scenario("claimed", "resolved", () => ({status: 200, json: async () => ({id: +id, status: "claimed"})}),
     "Could not confirm the update. Refresh before acting.");
   await scenario("open", "claimed", signal => ({status: 200,
