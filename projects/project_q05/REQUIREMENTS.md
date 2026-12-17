@@ -69,3 +69,7 @@ Browser CSV imports report up to ten issues with safe file guidance or
 one-based parsed data-row numbers (excluding the header), plus an omitted
 count. The page does not echo submitted cells, header names, or file content.
 Valid rows still import when neighboring rows are rejected.
+
+The browser labels the oldest invoice aging bucket “Over 90 days.” The
+legacy JSON key remains `90+`; it starts at day 91, while day 90 belongs
+to `61-90`.
