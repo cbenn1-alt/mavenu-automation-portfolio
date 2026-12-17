@@ -350,12 +350,17 @@ def get_estimate_detail(
     return detail
 
 
+class EstimateStateChanged(ValueError):
+    """An operator form no longer reflects the current estimate state."""
+
+
 def transition_estimate(
     conn: sqlite3.Connection,
     public_id: str,
     to_state: str,
     actor: str,
     *,
+    expected_state: Optional[str] = None,
     decline_reason: Any = None,
     decline_note: Any = None,
     now: Optional[datetime] = None,
@@ -367,11 +372,12 @@ def transition_estimate(
     ``decline_reason``. Each transition stamps the relevant *_at column and
     writes an actor-stamped audit event.
     """
-    conn.execute("SAVEPOINT estimate_transition")
-    try:
+    with _estimate_write(conn):
         estimate = get_estimate(conn, public_id)
         if estimate is None:
             raise KeyError(f"No estimate {public_id!r}.")
+        if expected_state is not None and estimate["state"] != expected_state:
+            raise EstimateStateChanged("Estimate state changed. Refresh before applying a transition.")
         ESTIMATE_WORKFLOW.check(estimate["state"], to_state)
 
         decline: dict[str, str] = {}
@@ -395,12 +401,6 @@ def transition_estimate(
             conn, estimate["id"], event_type, actor, estimate["state"], to_state, detail, now_iso,
         )
         updated = get_estimate(conn, public_id)
-        conn.execute("RELEASE SAVEPOINT estimate_transition")
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK TO SAVEPOINT estimate_transition")
-            conn.execute("RELEASE SAVEPOINT estimate_transition")
-        raise
 
     _log_estimate_event(
         event_id, estimate["id"], public_id, event_type, actor,
