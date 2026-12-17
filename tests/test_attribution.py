@@ -258,3 +258,44 @@ def test_control_return_counts_organic_bookings_only(conn):
     assert report["control"]["returned"] == 2
     assert report["control"]["return_rate"] == 0.6667
     assert "SYNTHETIC" in report["label"]
+
+
+def test_attribution_window_uses_one_snapshot_for_groups_and_bookings(conn, settings, monkeypatch):
+    from mavenu.db import get_connection
+
+    customer = _customer(conn, "Snapshot fixture")
+    run_name = "snapshot-controls"
+    args = {"window_start": WINDOW_START, "window_end": WINDOW_END}
+    _assign(conn, run_name, {customer["id"]: "control"})
+    before = attr.attribution_report(conn, run_name, **args)
+    assert before["control"]["returned"] == 0
+    original = attr.holdout_groups
+    def interleave(reader, name):
+        groups = original(reader, name)
+        writer = get_connection(settings.db_path)
+        try:
+            _job(writer, customer["id"], "2026-10-04T00:00:00+00:00", ref="SYNTH-LATE")
+        finally:
+            writer.close()
+        return groups
+
+    with monkeypatch.context() as patch:
+        patch.setattr(attr, "holdout_groups", interleave)
+        assert attr.attribution_report(conn, run_name, **args) == before
+        assert not conn.in_transaction
+    assert attr.attribution_report(conn, run_name, **args)["control"]["returned"] == 1
+
+
+def test_attribution_read_keeps_caller_transaction_open(conn):
+    customer = _customer(conn, "Own transaction fixture")
+    run_name = "caller-controls"
+    args = {"window_start": WINDOW_START, "window_end": WINDOW_END}
+    conn.execute("BEGIN")
+    conn.execute(
+        "INSERT INTO reactivation_holdouts (run_name, customer_id, group_name, created_at)"
+        " VALUES (?, ?, 'control', ?)", (run_name, customer["id"], NOW.isoformat()),
+    )
+    assert attr.attribution_report(conn, run_name, **args)["control"]["total"] == 1
+    assert conn.in_transaction
+    conn.rollback()
+    assert attr.attribution_report(conn, run_name, **args)["control"]["total"] == 0
