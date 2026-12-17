@@ -166,6 +166,12 @@ def _record_malformed_csv(conn, kind, actor, moment, exc):
     return result
 
 
+def _csv_reader(csv_text: str) -> csv.DictReader:
+    # Spreadsheet UTF-8 exports may prefix the file with one BOM.
+    text = (csv_text or "").removeprefix("\ufeff")
+    return csv.DictReader(io.StringIO(text, newline=""), strict=True)
+
+
 def ingest_invoices(
     conn: sqlite3.Connection,
     csv_text: str,
@@ -206,7 +212,7 @@ def _ingest_invoices(conn, csv_text, actor, now):
         "errors": [],
         "batch": batch,
     }
-    reader = csv.DictReader(io.StringIO(csv_text or "", newline=""), strict=True)
+    reader = _csv_reader(csv_text)
     fatal = _validate_header(reader.fieldnames, INVOICE_COLUMNS)
     if fatal:
         result["errors"].append({"row": 0, **fatal})
@@ -323,7 +329,7 @@ def _ingest_payments(conn, csv_text, actor, now, events):
         "errors": [],
         "batch": batch,
     }
-    reader = csv.DictReader(io.StringIO(csv_text or "", newline=""), strict=True)
+    reader = _csv_reader(csv_text)
     fatal = _validate_header(reader.fieldnames, PAYMENT_COLUMNS)
     if fatal:
         result["errors"].append({"row": 0, **fatal})
