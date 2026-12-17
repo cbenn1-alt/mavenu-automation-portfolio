@@ -4692,21 +4692,26 @@ return false;"><button type="submit">Seed demo routing rules</button></form></di
             dead = wh_delivery.list_dead_letters(conn, limit=100)
         finally:
             conn.close()
+        guidance = {
+            "malformed_envelope": "Inspection only",
+            "routing_error": "Routing review",
+            "max_attempts_exceeded": "Delivery follow-up",
+            "unknown_endpoint": "Delivery follow-up",
+        }
         rows = "".join(
             f"<tr><td>{d['id']}</td><td>{d['event_id']}</td>"
             f"<td>{d['source']}/{d['event_type']}</td><td>{d['reason']}</td>"
             f"<td>{'yes' if d['replayed'] else 'no'}</td>"
-            f"<td>{d['created_at']}</td></tr>"
+            f"<td>{d['created_at']}</td>"
+            f"<td>{guidance.get(d['reason'], 'Review details')}</td></tr>"
             for d in dead
-        ) or "<tr><td colspan='6'>Dead-letter queue is empty. Synthetic demo data only.</td></tr>"
+        ) or "<tr><td colspan='7'>Dead-letter queue is empty. Synthetic demo data only.</td></tr>"
         body = f"""
 <div class="card"><h2>Q10 — Dead-letter queue</h2>
-<p>Events that could not be delivered: malformed envelopes, routing
-errors, exhausted retries, or unknown endpoints. Delivery-level dead
-letters can be replayed via
-<code>POST /api/webhooks/dead-letters/&lt;id&gt;/replay</code>.</p>
+<p>Read-only guidance based on the recorded reason. Check current event and
+destination state before acting. A label does not mean the event can be requeued.</p>
 <table><tr><th>ID</th><th>Event</th><th>Source / type</th><th>Reason</th>
-<th>Replayed</th><th>At</th></tr>{rows}</table></div>
+<th>Replayed</th><th>At</th><th>Operator guidance</th></tr>{rows}</table></div>
 """
         return _html(200, "Q10 — Dead-letter queue", body)
 

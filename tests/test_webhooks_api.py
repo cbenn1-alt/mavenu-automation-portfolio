@@ -312,3 +312,28 @@ def test_q10_pages_render(app):
     text = raw.decode("utf-8")
     assert "SYNTHETIC DEMO DATA" in text
     assert "Dead-letter queue" in text
+
+
+def test_dead_letter_page_labels_seeded_reasons_without_mutation(app, conn):
+    fixtures = [
+        ("demo-malformed", "malformed_envelope", "Inspection only", 0),
+        ("demo-routing", "routing_error", "Routing review", 0),
+        ("demo-retries", "max_attempts_exceeded", "Delivery follow-up", 0),
+        ("demo-endpoint", "unknown_endpoint", "Delivery follow-up", 1),
+    ]
+    conn.executemany(
+        "INSERT INTO webhook_dead_letters (event_id, reason, replayed, created_at) "
+        "VALUES (?, ?, ?, '2026-10-23T12:00:00+00:00')",
+        ((event, reason, replayed) for event, reason, _, replayed in fixtures),
+    )
+    conn.commit()
+    before = list(conn.iterdump())
+    status, _, body = _get(app, "/project_q10/dead-letters")
+    assert status == 200
+    assert b"does not mean the event can be requeued" in body
+    assert b"/replay" not in body
+    for event, reason, guidance, replayed in fixtures:
+        row = next(row for row in body.split(b"</tr>") if event.encode() in row)
+        assert f"<td>{reason}</td><td>{'yes' if replayed else 'no'}</td>".encode() in row
+        assert f"<td>{guidance}</td>".encode() in row
+    assert list(conn.iterdump()) == before
