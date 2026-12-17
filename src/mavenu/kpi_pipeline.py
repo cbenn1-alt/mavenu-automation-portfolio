@@ -32,6 +32,7 @@ ALL DATA IS SYNTHETIC DEMONSTRATION DATA.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import csv
 import io
 import json
@@ -678,18 +679,23 @@ def _agg_inputs(agg: dict) -> dict:
     }
 
 
-def get_drilldown(conn: sqlite3.Connection, kpi_value_id: int) -> dict:
-    """Return a KPI value and its staging lineage from one read snapshot."""
-    conn.execute("SAVEPOINT kpi_drilldown")
+@contextmanager
+def _kpi_read_snapshot(conn: sqlite3.Connection):
+    conn.execute("SAVEPOINT kpi_read_snapshot")
     try:
-        result = _drilldown_snapshot(conn, kpi_value_id)
-        conn.execute("RELEASE SAVEPOINT kpi_drilldown")
+        yield
+        conn.execute("RELEASE SAVEPOINT kpi_read_snapshot")
     except BaseException:
         if conn.in_transaction:
-            conn.execute("ROLLBACK TO SAVEPOINT kpi_drilldown")
-            conn.execute("RELEASE SAVEPOINT kpi_drilldown")
+            conn.execute("ROLLBACK TO SAVEPOINT kpi_read_snapshot")
+            conn.execute("RELEASE SAVEPOINT kpi_read_snapshot")
         raise
-    return result
+
+
+def get_drilldown(conn: sqlite3.Connection, kpi_value_id: int) -> dict:
+    """Return a KPI value and its staging lineage from one read snapshot."""
+    with _kpi_read_snapshot(conn):
+        return _drilldown_snapshot(conn, kpi_value_id)
 
 
 def _drilldown_snapshot(conn: sqlite3.Connection, kpi_value_id: int) -> dict:
@@ -865,6 +871,17 @@ def list_definitions(conn: sqlite3.Connection) -> list[dict]:
         "ORDER BY name, version"
     ).fetchall()
     return [dict(r) for r in rows]
+
+
+def dashboard_snapshot(
+    conn: sqlite3.Connection, period: str, *, default_latest: bool = False,
+) -> tuple[list[str], str, list[dict]]:
+    """Read the period options and selected scores from one snapshot."""
+    with _kpi_read_snapshot(conn):
+        periods = list_periods(conn)
+        if not period and default_latest and periods:
+            period = periods[0]
+        return periods, period, dashboard_values(conn, period) if period else []
 
 
 def dashboard_values(conn: sqlite3.Connection, period: str) -> list[dict]:
