@@ -467,7 +467,7 @@ class App:
         if method == "POST" and path == "/project_q05/run-match":
             return self.q05_run_match_submit(environ)
         if method == "GET" and path == "/project_q05/exceptions":
-            return self.q05_exceptions_page()
+            return self.q05_exceptions_page(environ)
         mq = re.fullmatch(r"/project_q05/exceptions/([0-9]+)", path or "")
         if mq and method == "GET":
             return self.q05_exception_detail(mq.group(1))
@@ -2353,10 +2353,25 @@ system proposes, never posts.</p>
             conn.close()
         return 303, [("Location", "/project_q05/exceptions")], b""
 
-    def q05_exceptions_page(self):
+    def q05_exceptions_page(self, environ):
+        labels = {"all": "All", "open": "Open", "investigating": "Investigating",
+                  "resolved": "Resolved", "written_off": "Written off"}
+        query = dict(parse_qsl(environ.get("QUERY_STRING", ""), keep_blank_values=True))
+        selected = query.get("state", "all")
+        if selected not in labels:
+            return _html(422, "Invalid exception state",
+                         '<p>Choose a valid exception state.</p>'
+                         '<p><a href="/project_q05/exceptions">Back to all exceptions</a></p>')
+        filters = " · ".join(
+            f'<strong>{label}</strong>' if state == selected else
+            f'<a href="/project_q05/exceptions?state={state}">{label}</a>'
+            for state, label in labels.items()
+        )
+        empty = ("Queue is empty — ingest CSVs and run the matcher." if selected == "all"
+                 else f"No exceptions match the {labels[selected].lower()} filter.")
         conn = self._conn()
         try:
-            excs = recon_service.list_exceptions(conn)
+            excs = recon_service.list_exceptions(conn, state=None if selected == "all" else selected)
         finally:
             conn.close()
         rows = "".join(
@@ -2367,9 +2382,10 @@ system proposes, never posts.</p>
             f"<td>{html.escape(e['actor'])}</td>"
             f"<td>{html.escape(e['created_at'])}</td></tr>"
             for e in excs
-        ) or "<tr><td colspan=\"6\"><em>Queue is empty — ingest CSVs and run the matcher.</em></td></tr>"
+        ) or f'<tr><td colspan="6"><em>{empty}</em></td></tr>'
         body = f"""
 <div class="card"><h2>Q05 — Exception queue</h2>
+<p>Show: {filters}</p>
 <p>Every exception carries a suggested next action (see the detail view).
 States: <code>open → investigating → resolved | written_off</code> —
 enforced in code; illegal moves are rejected.</p>

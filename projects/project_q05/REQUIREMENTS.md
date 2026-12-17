@@ -55,3 +55,8 @@ keeps its identifier, creator, creation date, and transition history. Changed
 current facts refresh the evidence, not the case state; obsolete untouched
 derived cases still leave the open queue. Investigating and terminal history
 and separate review and batch-duplicate cases keep their existing policy.
+
+The browser exception queue defaults to All and can filter by Open,
+Investigating, Resolved or Written off. A selected empty filter is shown
+separately from an empty unfiltered queue. Unsupported filters return 422;
+filtering does not change any case or the JSON API.

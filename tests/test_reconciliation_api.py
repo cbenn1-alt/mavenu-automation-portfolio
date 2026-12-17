@@ -280,3 +280,34 @@ def test_exception_detail_keeps_state_and_history_together(app, settings, monkey
             assert second["history"][-1]["actor"] == "second-operator"
     finally:
         writer.close()
+
+
+def test_browser_exception_queue_filters_active_and_terminal_cases_without_mutation(app, conn):
+    page = "/project_q05/exceptions"
+    assert b"Queue is empty" in api(app, "GET", page)[2]
+    empty = api(app, "GET", page, query="state=resolved")[2]
+    assert b"No exceptions match the resolved filter." in empty and b"Queue is empty" not in empty
+    load(app)
+    path = "/api/reconciliation/exceptions"
+    cases = json.loads(api(app, "GET", path)[2])["exceptions"]
+    assert len(cases) >= 4
+    cases = dict(zip(("open", "investigating", "resolved", "written_off"), cases))
+    for state, case in cases.items():
+        if state != "open":
+            reconcile.transition_exception(conn, case["id"], "investigating", actor="fixture", now=NOW)
+        if state in {"resolved", "written_off"}:
+            reconcile.transition_exception(conn, case["id"], state, actor="fixture", now=NOW)
+    before = list(conn.iterdump())
+
+    def marker(case):
+        return f'/project_q05/exceptions/{case["id"]}">'.encode()
+
+    status, _, all_rows = api(app, "GET", page)
+    assert status == 200 and all(marker(case) in all_rows for case in cases.values())
+    for state, case in cases.items():
+        status, _, filtered = api(app, "GET", page, query=f"state={state}")
+        assert status == 200 and marker(case) in filtered
+        assert all(marker(other) not in filtered for key, other in cases.items() if key != state)
+    status, _, invalid = api(app, "GET", page, query="state=paused")
+    assert status == 422 and b"Choose a valid exception state." in invalid
+    assert list(conn.iterdump()) == before
