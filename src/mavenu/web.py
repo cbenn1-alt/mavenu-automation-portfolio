@@ -1301,26 +1301,14 @@ posts itself</strong> — there is no send path in v1, by architecture.</p>
         sentiment = (q.get("sentiment") or "").strip() or None
         conn = self._conn()
         try:
-            sql = """SELECT r.id, r.stars, r.title, r.author_mask, r.reviewed_at,
-                            q.queue, q.severity, q.status AS qstatus
-                     FROM reviews r LEFT JOIN review_queues q
-                       ON q.review_id = r.id"""
-            params: list = []
-            if sentiment:
-                sql += """ WHERE r.id IN (SELECT review_id FROM review_tags
-                           WHERE kind = 'sentiment' AND label = ?)"""
-                params.append(sentiment)
-            sql += " ORDER BY r.id DESC LIMIT 200"
-            rows = conn.execute(sql, params).fetchall()
-            tag_rows = conn.execute(
-                "SELECT review_id, kind, label, confidence FROM review_tags"
-            ).fetchall()
+            rows = review_service.list_reviews(conn, sentiment=sentiment or "", limit=200)
         finally:
             conn.close()
-        tags: dict[int, list] = {}
-        for t in tag_rows:
-            tags.setdefault(t["review_id"], []).append(
-                f"{t['kind']}:{t['label']} ({t['confidence']:.2f})")
+        tags = {
+            r["id"]: [f"{t['kind']}:{t['label']} ({t['confidence']:.2f})"
+                      for t in r["tags"]]
+            for r in rows
+        }
         tr = "".join(
             f"<tr><td>{r['id']}</td><td>{r['stars'] or '—'}</td>"
             f"<td>{html.escape(r['title'])}</td>"
@@ -1861,41 +1849,13 @@ honored as a hard constraint by the next solve.</p></div>
 
     def api_reviews_list(self, environ: dict):
         q = self._q08_query(environ)
+        sentiment = (q.get("sentiment") or "").strip()
         conn = self._conn()
         try:
-            rows = conn.execute(
-                """SELECT r.id, r.source, r.external_id, r.stars, r.title,
-                          r.body, r.reviewed_at, r.author_mask, r.ingested_at,
-                          q.queue, q.severity, q.status AS qstatus,
-                          q.sla_due_at
-                   FROM reviews r LEFT JOIN review_queues q
-                     ON q.review_id = r.id
-                   ORDER BY r.id DESC LIMIT 500"""
-            ).fetchall()
-            tag_rows = conn.execute(
-                "SELECT review_id, kind, label, confidence, lexicon_version, "
-                "detail FROM review_tags").fetchall()
+            rows = review_service.list_reviews(conn, sentiment=sentiment)
         finally:
             conn.close()
-        tags: dict[int, list] = {}
-        for t in tag_rows:
-            tags.setdefault(t["review_id"], []).append({
-                "kind": t["kind"], "label": t["label"],
-                "confidence": t["confidence"],
-                "lexicon_version": t["lexicon_version"],
-            })
-        reviews_out = []
-        for r in rows:
-            row = dict(r)
-            row["tags"] = tags.get(r["id"], [])
-            reviews_out.append(row)
-        sentiment = (q.get("sentiment") or "").strip()
-        if sentiment:
-            reviews_out = [
-                r for r in reviews_out
-                if any(t["kind"] == "sentiment" and t["label"] == sentiment
-                       for t in r["tags"])]
-        return _json(200, {"reviews": reviews_out})
+        return _json(200, {"reviews": rows})
 
     def api_reviews_queues(self, environ: dict):
         conn = self._conn()

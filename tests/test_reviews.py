@@ -745,3 +745,40 @@ def test_csv_without_valid_rows_does_not_open_write_scope(conn, monkeypatch):
     assert ingest_csv(conn, "external_id,body,reviewed_at\n", now=T0)["ingested"] == 0
     invalid = ingest_csv(conn, "external_id,body,reviewed_at\nshort,row\n", now=T0)
     assert invalid["skipped"] == 1
+
+
+def test_review_list_keeps_tags_and_queue_on_same_snapshot(conn):
+    ingest_event(conn, _event("list-snapshot", stars=1, body="Terrible mess, they were hours late."), now=T0)
+    queue_id = conn.execute("SELECT id FROM review_queues").fetchone()[0]
+    writer = get_connection(conn.execute("PRAGMA database_list").fetchone()[2])
+
+    class InterleavedRead:
+        changed = False
+
+        @property
+        def in_transaction(self):
+            return conn.in_transaction
+
+        def execute(self, sql, *args):
+            if "FROM review_tags WHERE review_id IN" in sql and not self.changed:
+                self.changed = True
+                resolve_queue(writer, queue_id, "synthetic operator")
+                writer.execute(
+                    "UPDATE review_tags SET label = ? WHERE kind = 'sentiment'",
+                    ("neutral",),
+                )
+                writer.commit()
+            return conn.execute(sql, *args)
+
+    try:
+        reader = InterleavedRead()
+        row, = reviews.list_reviews(reader, sentiment="negative")
+        assert reader.changed and row["qstatus"] == "open"
+        assert any(t["kind"] == "sentiment" and t["label"] == "negative"
+                   for t in row["tags"])
+        assert not conn.in_transaction
+        assert reviews.list_reviews(conn, sentiment="negative") == []
+        row, = reviews.list_reviews(conn, sentiment="neutral")
+        assert row["qstatus"] == "resolved"
+    finally:
+        writer.close()

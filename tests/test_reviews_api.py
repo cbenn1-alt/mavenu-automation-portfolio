@@ -271,3 +271,21 @@ def test_page_ingest_limits_skipped_row_details(app):
     assert b"Line 11: Row width does not match headers." in out
     assert b"Line 12:" not in out
     assert b"2 more skipped rows not shown." in out
+
+
+def test_review_filters_keep_older_matches_beyond_unfiltered_limit(app):
+    newer = [dict(EVENTS[1], external_id=f"new-{i}") for i in range(501)]
+    status, _, body = _post(app, "/api/reviews/ingest", {"events": [EVENTS[0], *newer]})
+    assert status == 200 and json.loads(body)["ingested"] == 502
+    _, _, body = wsgi_call(app, "GET", "/api/reviews")
+    recent = json.loads(body)["reviews"]
+    assert len(recent) == 500
+    assert recent[0]["external_id"] == "new-500"
+    assert all(row["external_id"] != "a1" for row in recent)
+    _, _, body = wsgi_call_qs(app, "GET", "/api/reviews", query="sentiment=negative")
+    matching = json.loads(body)["reviews"]
+    assert [row["external_id"] for row in matching] == ["a1"]
+    assert any(t["kind"] == "sentiment" and t["label"] == "negative"
+               for t in matching[0]["tags"])
+    _, _, page = wsgi_call_qs(app, "GET", "/project_q08/reviews", query="sentiment=negative")
+    assert b"sentiment:negative" in page and b"sentiment:positive" not in page
