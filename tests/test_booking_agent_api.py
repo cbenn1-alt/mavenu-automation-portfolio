@@ -325,3 +325,81 @@ def test_handoff_expected_status_prevents_stale_operator_update(app):
     assert _post(app, path, {"status": "resolved", "expected_status": "claimed"})[0] == 200
     assert _post(app, path, {"status": "open"})[0] == 200
     assert json.loads(_get(app, queue)[2])["handoffs"][0]["status"] == "open"
+
+
+def test_browser_handoff_actions_send_displayed_state_and_never_retry(app):
+    import re
+    import shutil
+    import subprocess
+
+    import pytest
+
+    pid = _start(app)["public_id"]
+    _post(app, f"/api/booking-agent/conversations/{pid}/turns", {"text": "gibberish xyz"})
+    queue = "/api/booking-agent/handoffs"
+    page_path = "/project_q04/handoffs"
+    hid = json.loads(_get(app, queue)[2])["handoffs"][0]["id"]
+    def get_status(status):
+        return _get(lambda environ, start: app(
+            {**environ, "QUERY_STRING": "status=" + status}, start,
+        ), page_path)
+
+    bodies = []
+    for shown, target, label in [("open", "claimed", "Claim"), ("claimed", "resolved", "Resolve")]:
+        status, _, page = get_status(shown)
+        assert status == 200
+        page = page.decode() if isinstance(page, bytes) else page
+        assert (f'data-handoff-id="{hid}" data-expected-status="{shown}" '
+                f'data-next-status="{target}">{label}</button>') in page
+        bodies.append(page)
+        assert _post(app, f"{queue}/{hid}", {"status": target, "expected_status": shown})[0] == 200
+    assert b"<button type=\"button\" data-handoff-id=" not in get_status("resolved")[2]
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is needed to execute the emitted handoff script")
+    script = next(s for s in re.findall(r"<script>(.*?)</script>", bodies[0], re.S)
+                  if "async function updateHandoff" in s)
+    harness = r"""
+const vm = require("node:vm");
+const assert = require("node:assert/strict");
+const id = process.argv[1];
+const code = require("node:fs").readFileSync(0, "utf8");
+async function scenario(expectedStatus, nextStatus, response, message) {
+  let requests = 0;
+  const note = {textContent: ""};
+  const button = {
+    disabled: false, dataset: {handoffId: id, expectedStatus, nextStatus},
+    nextElementSibling: note,
+    addEventListener(name, handler) { assert.equal(name, "click"); this.click = handler; }
+  };
+  const document = {querySelectorAll() { return [button]; }};
+  async function fetch(url, options) {
+    requests++;
+    assert.equal(url, "/api/booking-agent/handoffs/" + id);
+    assert.equal(options.method, "POST");
+    assert.deepEqual(JSON.parse(options.body), {status: nextStatus, expected_status: expectedStatus});
+    return response();
+  }
+  vm.runInNewContext(code, {document, fetch});
+  const pending = button.click();
+  assert.equal(note.textContent, "Saving…");
+  await button.click();
+  await pending;
+  assert.equal(note.textContent, message);
+  assert.equal(button.disabled, true);
+  await button.click();
+  assert.equal(requests, 1);
+}
+(async () => {
+  await scenario("open", "claimed", () => ({status: 409}),
+    "Status changed since this page loaded. Refresh before acting.");
+  await scenario("claimed", "resolved", () => ({status: 200, json: async () => ({id: +id, status: "resolved"})}),
+    "Saved. Refresh to update this view.");
+  await scenario("claimed", "resolved", () => ({status: 200, json: async () => ({id: +id, status: "claimed"})}),
+    "Could not confirm the update. Refresh before acting.");
+  await scenario("open", "claimed", () => { throw Error("network unavailable"); },
+    "Could not confirm the update. Refresh before acting.");
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    subprocess.run([node, "-e", harness, str(hid)], input=script, text=True, check=True, timeout=10)
