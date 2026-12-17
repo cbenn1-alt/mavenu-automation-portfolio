@@ -554,20 +554,28 @@ def priority_queue(
 
 
 def claim_call(
-    conn: sqlite3.Connection, public_id: str, assignee: str, actor: str
+    conn: sqlite3.Connection, public_id: str, assignee: str, actor: str,
+    *, expected_assignee: Optional[str] = None,
 ) -> dict:
     """Claim/assign a pending call to a person. State is unchanged."""
-    call = get_call(conn, public_id)
-    if call is None:
-        raise KeyError(f"No missed call {public_id!r}.")
-    if call["state"] != "pending":
-        raise InvalidTransition(
-            f"Only pending calls can be claimed; {public_id} is {call['state']!r}."
-        )
-    if not assignee or not assignee.strip():
-        raise ValidationError({"assignee": "An assignee name is required."})
+    # Keep legacy callers' observed-state guard; generated forms read under the writer.
+    call = get_call(conn, public_id) if expected_assignee is None else None
     now = utcnow_iso()
     with _missed_call_write(conn):
+        if expected_assignee is not None:
+            call = get_call(conn, public_id)
+        if call is None:
+            raise KeyError(f"No missed call {public_id!r}.")
+        if expected_assignee is not None and (
+            call["state"] != "pending" or (call["assigned_to"] or "") != expected_assignee
+        ):
+            raise CallbackStateChanged("The call assignment changed. Refresh before assigning the call.")
+        if call["state"] != "pending":
+            raise InvalidTransition(
+                f"Only pending calls can be claimed; {public_id} is {call['state']!r}."
+            )
+        if not assignee or not assignee.strip():
+            raise ValidationError({"assignee": "An assignee name is required."})
         updated = conn.execute(
             "UPDATE missed_calls SET assigned_to = ?, updated_at = ? WHERE id = ? AND state = ?",
             (assignee.strip(), now, call["id"], call["state"]),

@@ -9802,6 +9802,7 @@ with an optional <code>Idempotency-Key</code> header. See
         claim_form = (
             f"""<form method="post" action="/project_q01/calls/{call['public_id']}">
 <input type="hidden" name="action" value="claim">
+<input type="hidden" name="expected_assignee" value="{html.escape(call['assigned_to'] or '')}">
 <label>Assign to <input name="assignee" placeholder="e.g. Rosa"></label>
 <label>Your name <input name="actor" value="agent"></label>
 <p><button type="submit">Claim call</button></p></form>"""
@@ -9840,7 +9841,8 @@ with an optional <code>Idempotency-Key</code> header. See
         try:
             try:
                 if action == "claim":
-                    mc_service.claim_call(conn, public_id, data.get("assignee", ""), f"agent:{actor}")
+                    mc_service.claim_call(conn, public_id, data.get("assignee", ""), f"agent:{actor}",
+                                          expected_assignee=data.get("expected_assignee"))
                 else:
                     mc_service.log_outcome(conn, public_id, data.get("to_state", ""), f"agent:{actor}",
                                            expected_state=data.get("expected_state"))

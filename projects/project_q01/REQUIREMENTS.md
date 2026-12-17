@@ -126,3 +126,9 @@ current state before applying the action. A stale state returns 409 and asks
 the operator to refresh without adding an outcome or audit event. The claim
 action, older forms without an expected state, and JSON routes retain their
 existing behavior.
+
+Generated browser claim forms also check the displayed assignee (including an
+unassigned call) against the current assignee. A stale assignment returns 409
+with no audit event. The refreshed form can still deliberately reassign a
+pending call. This compares the assignee value, not assignment history; older
+forms and JSON claim requests retain their existing behavior.
