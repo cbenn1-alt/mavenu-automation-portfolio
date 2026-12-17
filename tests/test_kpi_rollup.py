@@ -12,6 +12,7 @@ Each fixture CSV has 1 planted bad row (quarantined with a reason).
 import csv
 import io
 import json
+import sqlite3
 from decimal import Decimal, Inexact, ROUND_UP, localcontext
 
 import pytest
@@ -706,3 +707,44 @@ def test_ingest_late_audit_failure_rolls_back_and_can_retry(
     if in_outer_transaction:
         seeded.rollback()
         assert list(seeded.iterdump()) == before_outer
+
+
+def test_registered_schema_version_is_immutable_and_retry_safe(conn):
+    loc_id = kp.register_location(conn, "north", "North", NORTH_MAP)
+    original = list(conn.iterdump())
+    assert kp.register_location(conn, " NORTH ", "North",
+                                dict(NORTH_MAP, revenue=" rev_usd ")) == loc_id
+    assert list(conn.iterdump()) == original
+    changed = dict(NORTH_MAP, revenue="new_revenue")
+    with pytest.raises(kp.KpiPipelineError, match="use a new version"):
+        kp.register_location(conn, "north", "Unexpected Rename", changed)
+    assert list(conn.iterdump()) == original
+    assert kp.register_location(conn, "north", "North", changed, "new-layout") == loc_id
+    assert kp.get_schema_map(conn, "north")[2:] == (changed, "new-layout")
+    rows = conn.execute("SELECT schema_version, map_json FROM kpi_schema_maps ORDER BY id").fetchall()
+    assert [(r[0], json.loads(r[1])) for r in rows] == [("v1", NORTH_MAP), ("new-layout", changed)]
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_location_registration_audit_failure_rolls_back_only_registration(conn, nested):
+    conn.execute("CREATE TEMP TRIGGER fail_schema_audit BEFORE INSERT ON kpi_events "
+                 "WHEN NEW.event_type = 'schema_map.registered' "
+                 "BEGIN SELECT RAISE(ABORT, 'schema audit failed'); END")
+    original = list(conn.iterdump())
+    if nested:
+        conn.execute("BEGIN")
+        conn.execute("INSERT INTO kpi_locations (code, name, active, created_at) "
+                     "VALUES ('caller', 'Caller Work', 1, '2026-12-17T09:40:00+00:00')")
+    before = list(conn.iterdump())
+    with pytest.raises(sqlite3.IntegrityError, match="schema audit failed"):
+        kp.register_location(conn, "north", "North", NORTH_MAP)
+    assert list(conn.iterdump()) == before
+    assert conn.in_transaction is nested
+    conn.execute("DROP TRIGGER fail_schema_audit")
+    kp.register_location(conn, "north", "North", NORTH_MAP)
+    if nested:
+        assert conn.in_transaction
+        conn.rollback()
+        assert list(conn.iterdump()) == original
+    else:
+        assert kp.get_schema_map(conn, "north")[2] == NORTH_MAP

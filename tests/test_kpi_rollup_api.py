@@ -379,3 +379,26 @@ def test_compute_refresh_rolls_back_location_values_when_rollup_fails(
         assert revenue == {"north": "725.50", "south": "0.00", None: "725.50"}
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("invalid", [
+    {"code": {"bad": "code"}},
+    {"schema_map": dict(NORTH_MAP, revenue=12)},
+    {"schema_version": False},
+])
+def test_location_registration_reports_invalid_config(app, invalid):
+    args = dict(code="north", name="North Shop", schema_map=NORTH_MAP)
+    args.update(invalid)
+    status, _, body = post_json(app, "/api/kpi/locations", args)
+    assert status == 422, body
+
+
+def test_location_registration_version_conflict_returns_error_without_rename(app):
+    initial = dict(code="north", name="North Shop", schema_map=NORTH_MAP)
+    assert post_json(app, "/api/kpi/locations", initial)[0] == 201
+    conflict = dict(initial, name="Unexpected Rename", schema_map=dict(NORTH_MAP, revenue="new_revenue"))
+    status, _, body = post_json(app, "/api/kpi/locations", conflict)
+    assert status == 422 and b"use a new version" in body
+    _, _, body = wsgi_call(app, "GET", "/api/kpi/locations")
+    north, = json.loads(body)["locations"]
+    assert north["name"] == "North Shop"

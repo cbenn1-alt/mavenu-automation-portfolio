@@ -54,3 +54,8 @@ operators.
 - Zero silent drops: every quarantined row has a reason (asserted).
 - KPI values match hand computations exactly (asserted, Decimal equality).
 - 100% of rollup totals drill to source rows (verified row-by-row).
+
+Reusing a location's existing schema version is idempotent only when the
+canonical-to-source mapping is unchanged. Use a new version for a new
+mapping. A failed map or audit write cannot leave partial registration or
+commit unrelated caller work.

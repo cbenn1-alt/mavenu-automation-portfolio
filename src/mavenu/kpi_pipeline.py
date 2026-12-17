@@ -86,32 +86,65 @@ def register_location(
     KpiPipelineError when a canonical field is missing or the map is
     otherwise invalid.
     """
-    code = (code or "").strip().lower()
-    name = (name or "").strip()
-    schema_version = (schema_version or "").strip()
-    if not code:
+    if not isinstance(code, str) or not code.strip():
         raise KpiPipelineError("location code is required")
-    if not name:
+    if not isinstance(name, str) or not name.strip():
         raise KpiPipelineError("location name is required")
-    if not schema_version:
+    if not isinstance(schema_version, str) or not schema_version.strip():
         raise KpiPipelineError("schema_version is required")
+    code, name, schema_version = code.strip().lower(), name.strip(), schema_version.strip()
     if not isinstance(schema_map, dict):
         raise KpiPipelineError("schema_map must be a dict")
-    missing = [f for f in CANONICAL_FIELDS if not (schema_map.get(f) or "").strip()]
+    missing = [f for f in CANONICAL_FIELDS
+               if not isinstance(schema_map.get(f), str) or not schema_map[f].strip()]
     if missing:
         raise KpiPipelineError(
-            f"schema_map missing canonical field(s): {', '.join(missing)}"
+            f"schema_map missing canonical field(s) with text columns: {', '.join(missing)}"
         )
-    extras = [k for k in schema_map if k not in CANONICAL_FIELDS]
-    if extras:
-        raise KpiPipelineError(
-            f"schema_map has unknown canonical field(s): {', '.join(extras)}"
-        )
+    if any(k not in CANONICAL_FIELDS for k in schema_map):
+        raise KpiPipelineError("schema_map has unknown canonical field(s)")
+    clean_map = {f: schema_map[f].strip() for f in CANONICAL_FIELDS}
+
+    nested = conn.in_transaction
+    conn.execute("SAVEPOINT kpi_registration" if nested else "BEGIN IMMEDIATE")
+    try:
+        location_id = _register_location(conn, code, name, clean_map,
+                                         schema_version, actor, clock)
+        if nested:
+            conn.execute("RELEASE SAVEPOINT kpi_registration")
+        else:
+            conn.commit()
+    except BaseException:
+        if conn.in_transaction:
+            if nested:
+                conn.execute("ROLLBACK TO SAVEPOINT kpi_registration")
+                conn.execute("RELEASE SAVEPOINT kpi_registration")
+            else:
+                conn.rollback()
+        raise
+    return location_id
+
+
+def _register_location(conn: sqlite3.Connection, code: str, name: str,
+                       schema_map: dict[str, str], schema_version: str,
+                       actor: str, clock: Callable[[], str]) -> int:
     now = clock()
     row = conn.execute(
-        "SELECT id FROM kpi_locations WHERE code = ?", (code,)
+        "SELECT id, name FROM kpi_locations WHERE code = ?", (code,)
     ).fetchone()
-    if row is None:
+    existing = None
+    if row is not None:
+        location_id = row["id"]
+        existing = conn.execute(
+            "SELECT map_json FROM kpi_schema_maps "
+            "WHERE location_id = ? AND schema_version = ?",
+            (location_id, schema_version),
+        ).fetchone()
+        if existing is not None and json.loads(existing["map_json"]) != schema_map:
+            raise KpiPipelineError("Schema version is already registered with a different map; use a new version")
+        if row["name"] != name:
+            conn.execute("UPDATE kpi_locations SET name = ? WHERE id = ?", (name, location_id))
+    else:
         cur = conn.execute(
             "INSERT INTO kpi_locations (code, name, active, created_at) "
             "VALUES (?, ?, 1, ?)",
@@ -120,31 +153,16 @@ def register_location(
         location_id = cur.lastrowid
         _record_event(conn, "location", location_id, "location.registered",
                       actor, {"code": code, "name": name}, clock)
-    else:
-        location_id = row["id"]
-        conn.execute(
-            "UPDATE kpi_locations SET name = ? WHERE id = ?", (name, location_id)
-        )
-    existing = conn.execute(
-        "SELECT id FROM kpi_schema_maps WHERE location_id = ? AND schema_version = ?",
-        (location_id, schema_version),
-    ).fetchone()
-    clean_map = {f: schema_map[f].strip() for f in CANONICAL_FIELDS}
     if existing is None:
         cur = conn.execute(
             """INSERT INTO kpi_schema_maps
                (location_id, schema_version, map_json, created_by, created_at)
                VALUES (?, ?, ?, ?, ?)""",
-            (location_id, schema_version, json.dumps(clean_map, sort_keys=True),
+            (location_id, schema_version, json.dumps(schema_map, sort_keys=True),
              actor, now),
         )
-        map_id = cur.lastrowid
-        _record_event(conn, "schema_map", map_id, "schema_map.registered",
-                      actor, {"location_code": code,
-                              "schema_version": schema_version}, clock)
-    else:
-        map_id = existing["id"]
-    conn.commit()
+        _record_event(conn, "schema_map", cur.lastrowid, "schema_map.registered",
+                      actor, {"location_code": code, "schema_version": schema_version}, clock)
     return location_id
 
 
