@@ -10653,12 +10653,9 @@ every flagged customer, its reason, and the events.</p>
     def api_rx_get_customer(self, public_id):
         conn = self._conn()
         try:
-            customer = rx_service.get_customer_by_public_id(conn, public_id)
+            customer = rx_service.customer_detail(conn, public_id)
             if customer is None:
                 return _json(404, _error_envelope("not_found", f"No customer {public_id!r}."))
-            customer["jobs"] = rx_service.customer_jobs(conn, customer["id"])
-            customer["touches"] = rx_service.touch_history(conn, customer["id"])
-            customer["events"] = rx_service.customer_events(conn, customer["id"])
         finally:
             conn.close()
         return _json(200, customer)

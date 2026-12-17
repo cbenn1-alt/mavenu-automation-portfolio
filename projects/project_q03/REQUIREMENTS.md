@@ -125,3 +125,7 @@ amounts and out-of-range values are rejected before any job or audit write.
 A recorded synthetic job and its durable audit entry commit together. An
 audit write failure leaves neither row behind, and nested use preserves the
 caller's ability to roll back the job and any unrelated work.
+
+The customer detail API reads the customer, jobs, touch history, and audit
+trail from one consistent database snapshot. The response shape and caller
+transaction ownership are unchanged.
