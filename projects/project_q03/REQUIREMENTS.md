@@ -105,3 +105,6 @@ and the synthetic-only label are unchanged.
 
 The browser report displays operator-entered run names and redisplayed date
 filters as literal text. The stored run name and API response are unchanged.
+
+Creating a holdout through the browser returns to the report with the complete
+run name in its query string, including spaces and URL-reserved punctuation.
