@@ -63,3 +63,6 @@ commit unrelated caller work.
 Resolving an alert changes its status and records the resolution audit together.
 A repeated resolution is rejected without adding an audit event, and resolution
 does not commit unrelated caller-owned work.
+
+A KPI drill-down reads the selected value and its source rows from the same
+database snapshot, including while a refresh replaces its lineage.

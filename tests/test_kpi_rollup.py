@@ -787,3 +787,45 @@ def test_alert_resolution_and_audit_are_atomic(seeded, caller_scope):
         assert conn.execute("SELECT COUNT(*) FROM caller_alert_work").fetchone()[0] == 0
         assert kp.list_alerts(conn)[0]["id"] == alert_id
         assert conn.execute(count, (alert_id,)).fetchone()[0] == 0
+
+
+def test_drilldown_pins_value_and_lineage_during_concurrent_refresh(ingested):
+    from mavenu.db import get_connection
+
+    reader = ingested
+    kp.compute_rollup(reader, PERIOD, actor="fixture")
+    value_id = reader.execute(
+        "SELECT id FROM kpi_values WHERE period = ? AND kpi_name = 'revenue' "
+        "AND location_id IS NULL AND status = 'current'", (PERIOD,),
+    ).fetchone()["id"]
+    baseline = kp.get_drilldown(reader, value_id)
+    writer = get_connection(reader.execute("PRAGMA database_list").fetchone()[2])
+    csv_text = (
+        "ticket_id,date,rev_usd,cost_usd,callback_flag,tech_days\n"
+        "T-SNAPSHOT,2026-09-28,111.00,20.00,0,1\n"
+    )
+
+    class InterleavedRead:
+        changed = False
+
+        @property
+        def in_transaction(self):
+            return reader.in_transaction
+
+        def execute(self, sql, *args):
+            if "FROM kpi_lineage" in sql and not self.changed:
+                self.changed = True
+                assert kp.ingest_csv(writer, "north", PERIOD, csv_text, actor="fixture")["staged"] == 1
+                kp.compute_rollup(writer, PERIOD, actor="fixture")
+            return reader.execute(sql, *args)
+
+    try:
+        interleaved = InterleavedRead()
+        assert kp.get_drilldown(interleaved, value_id) == baseline
+        assert interleaved.changed and not reader.in_transaction
+        after = kp.get_drilldown(reader, value_id)
+        assert len(after["rows"]) == len(baseline["rows"]) + 1
+        assert Decimal(after["value"]["value"]) - Decimal(baseline["value"]["value"]) == Decimal("111")
+        assert _recompute_from_rows(after["rows"])["revenue"] == Decimal(after["value"]["value"])
+    finally:
+        writer.close()
