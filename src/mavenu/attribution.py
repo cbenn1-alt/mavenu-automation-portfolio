@@ -51,6 +51,23 @@ def _now_iso(now: Optional[datetime]) -> str:
     return (now or datetime.now(timezone.utc)).isoformat()
 
 
+def holdout_run_name(value: object) -> str:
+    if not isinstance(value, str) or not (name := value.strip()):
+        raise ValidationError({"run_name": "Provide a nonblank run name."})
+    return name
+
+
+def holdout_customer_ids(value: object) -> Optional[list[int]]:
+    if value is None:
+        return None
+    if not isinstance(value, list) or any(
+        type(customer_id) is not int or not 0 < customer_id <= (2**63 - 1)
+        for customer_id in value
+    ):
+        raise ValidationError({"customer_ids": "Provide a list of positive integer customer IDs."})
+    return value
+
+
 def holdout_fraction(value: object) -> float:
     """Validate a browser/API percentage and convert it to a split fraction."""
     try:
