@@ -748,3 +748,42 @@ def test_location_registration_audit_failure_rolls_back_only_registration(conn, 
         assert list(conn.iterdump()) == original
     else:
         assert kp.get_schema_map(conn, "north")[2] == NORTH_MAP
+
+
+@pytest.mark.parametrize("caller_scope", [False, True])
+def test_alert_resolution_and_audit_are_atomic(seeded, caller_scope):
+    import sqlite3
+
+    conn = seeded
+    drifted = _add_column(NORTH_CSV, "extra_col", ["x", "x", "x", "x"])
+    kp.ingest_csv(conn, "north", PERIOD, drifted, actor="fixture")
+    alert_id = kp.list_alerts(conn)[0]["id"]
+    conn.execute("CREATE TABLE caller_alert_work (note TEXT)")
+    conn.commit()
+    if caller_scope:
+        conn.execute("BEGIN")
+        conn.execute("INSERT INTO caller_alert_work VALUES ('preserve during resolution')")
+    baseline = list(conn.iterdump())
+    conn.execute("""
+        CREATE TEMP TRIGGER reject_alert_audit BEFORE INSERT ON kpi_events
+        WHEN NEW.event_type = 'alert.resolved'
+        BEGIN SELECT RAISE(ABORT, 'resolution audit unavailable'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="resolution audit unavailable"):
+        kp.resolve_alert(conn, alert_id, actor="reviewer")
+    assert conn.in_transaction is caller_scope
+    assert list(conn.iterdump()) == baseline
+
+    conn.execute("DROP TRIGGER reject_alert_audit")
+    kp.resolve_alert(conn, alert_id, actor="reviewer")
+    assert conn.in_transaction is caller_scope
+    assert kp.list_alerts(conn) == []
+    with pytest.raises(kp.KpiPipelineError, match="already resolved"):
+        kp.resolve_alert(conn, alert_id, actor="another reviewer")
+    count = "SELECT COUNT(*) FROM kpi_events WHERE event_type = 'alert.resolved' AND entity_id = ?"
+    assert conn.execute(count, (alert_id,)).fetchone()[0] == 1
+    if caller_scope:
+        conn.rollback()
+        assert conn.execute("SELECT COUNT(*) FROM caller_alert_work").fetchone()[0] == 0
+        assert kp.list_alerts(conn)[0]["id"] == alert_id
+        assert conn.execute(count, (alert_id,)).fetchone()[0] == 0
