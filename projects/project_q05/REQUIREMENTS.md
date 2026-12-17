@@ -64,3 +64,8 @@ filtering does not change any case or the JSON API.
 Invoice and payment CSV imports accept a single UTF-8 byte-order mark at
 the start of the file. Marks elsewhere are not stripped, and existing
 header, row, and framing validation still apply.
+
+Browser CSV imports report up to ten issues with safe file guidance or
+one-based parsed data-row numbers (excluding the header), plus an omitted
+count. The page does not echo submitted cells, header names, or file content.
+Valid rows still import when neighboring rows are rejected.
