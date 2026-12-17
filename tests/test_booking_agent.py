@@ -841,7 +841,8 @@ def test_purge_keeps_recent_conversations(conn):
 def test_migration_006_down_step_rolls_back_for_real(conn):
     tables = [r["name"] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'booking_%'")]
-    assert len(tables) == 5
+    assert len(tables) == 6
+    assert rollback_migration(conn, "025_booking_handoff_status_audit.sql") is True
     assert rollback_migration(conn, "006_booking_agent.sql") is True
     tables = [r["name"] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'booking_%'")]
@@ -849,10 +850,10 @@ def test_migration_006_down_step_rolls_back_for_real(conn):
     applied = [r["name"] for r in conn.execute("SELECT name FROM schema_migrations")]
     assert "006_booking_agent.sql" not in applied
     # re-apply works
-    assert run_migrations(conn) == ["006_booking_agent.sql"]
+    assert run_migrations(conn) == ["006_booking_agent.sql", "025_booking_handoff_status_audit.sql"]
     tables = [r["name"] for r in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'booking_%'")]
-    assert len(tables) == 5
+    assert len(tables) == 6
 
 
 def test_handoff_status_preserves_caller_work_on_success_and_missing_id(conn):
