@@ -455,18 +455,28 @@ def _upsert_open_exception(
     actor: str = "system",
     events: list[int] | None = None,
     reuse_investigating: bool = False,
+    refresh_open_evidence: bool = False,
 ) -> int:
-    """Reuse the matching case without rewriting its evidence or history."""
+    """Reuse the matching case; only opted-in open cases may refresh evidence."""
     existing = conn.execute(
         """
-        SELECT id FROM recon_exceptions
+        SELECT id, state, detail_json, suggested_action FROM recon_exceptions
         WHERE kind = ? AND ref_type = ? AND ref_public_id = ? AND (state = 'open' OR (? AND state = 'investigating'))
         ORDER BY CASE state WHEN 'investigating' THEN 0 ELSE 1 END, id
         LIMIT 1
         """,
         (kind, ref_type, ref_public_id, reuse_investigating),
     ).fetchone()
+    evidence = json.dumps(dict(detail), sort_keys=True)
     if existing:
+        if refresh_open_evidence and existing["state"] == "open" and (
+            existing["detail_json"] != evidence or existing["suggested_action"] != suggested_action
+        ):
+            conn.execute(
+                "UPDATE recon_exceptions SET detail_json = ?, suggested_action = ?, updated_at = ? "
+                "WHERE id = ?",
+                (evidence, suggested_action, moment.isoformat(timespec="seconds"), existing["id"]),
+            )
         return existing["id"]
     cur = conn.execute(
         """
@@ -480,7 +490,7 @@ def _upsert_open_exception(
             ref_type,
             ref_id,
             ref_public_id,
-            json.dumps(dict(detail), sort_keys=True),
+            evidence,
             suggested_action,
             actor,
             moment.isoformat(timespec="seconds"),
