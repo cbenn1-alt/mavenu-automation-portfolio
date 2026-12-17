@@ -264,3 +264,25 @@ def test_attribution_browser_preserves_literal_holdout_label(app):
     assert b'value="' + escaped + b'"' in body
     status, _, body = _get_qs(app, "/api/reactivation/attribution", query)
     assert status == 200 and json.loads(body)["run_name"] == label
+
+
+def test_holdout_browser_redirect_preserves_every_character_of_run_name(app):
+    from urllib.parse import parse_qs, urlsplit
+
+    label = "North & South + Fall #1 = Demo"
+    _seed_customer(app)
+    assert _post(app, "/api/reactivation/score", {})[0] == 200
+    status, headers, _ = wsgi_call(
+        app, "POST", "/project_q03/holdout",
+        urlencode({"run_name": label, "holdout_pct": "50"}).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 303
+    target = urlsplit(headers["Location"])
+    assert target.path == "/project_q03/attribution" and not target.fragment
+    assert parse_qs(target.query) == {"run_name": [label]}
+    status, _, body = _get_qs(app, target.path, {
+        "run_name": label, "window_start": "2026-10-01T00:00:00Z",
+        "window_end": "2026-10-31T23:59:59Z",
+    })
+    assert status == 200 and b"North &amp; South + Fall #1 = Demo" in body

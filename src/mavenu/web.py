@@ -13,7 +13,7 @@ import sqlite3
 import uuid
 from decimal import Decimal
 from typing import Any, Callable, Optional
-from urllib.parse import parse_qsl
+from urllib.parse import parse_qsl, urlencode
 
 from . import leads as lead_service
 from . import missed_calls as mc_service
@@ -10603,7 +10603,8 @@ measured campaign result.</strong></p>
                                        actor="web")
         finally:
             conn.close()
-        return 303, [("Location", f"/project_q03/attribution?run_name={run_name}")], b""
+        query = urlencode({"run_name": run_name})
+        return 303, [("Location", f"/project_q03/attribution?{query}")], b""
 
     def q03_suppression(self):
         conn = self._conn()
