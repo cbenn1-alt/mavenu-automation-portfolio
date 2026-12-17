@@ -2283,7 +2283,7 @@ the agent cannot write a booking on its own.</p>
                                              exc.field_errors))
         raise exc
 
-    def q05_upload_page(self, errors: Optional[dict] = None):
+    def q05_upload_page(self, errors: Optional[dict] = None, *, duplicate_rows: int = 0):
         conn = self._conn()
         try:
             summary = recon_service.reconciliation_summary(conn)
@@ -2293,6 +2293,11 @@ the agent cannot write a booking on its own.</p>
         if errors:
             items = "".join(f"<li><strong>{k}</strong>: {v}</li>" for k, v in errors.items())
             err_html = f'<div class="error-list"><ul>{items}</ul></div>'
+        duplicate_notice = (
+            f'<p role="status">Skipped {duplicate_rows} repeated payment row(s) in this upload. '
+            '<a href="/project_q05/exceptions?state=open">Review open exceptions</a>.</p>'
+            if duplicate_rows else ""
+        )
         body = f"""
 <div class="card"><h2>Q05 — Invoice Reconciliation &amp; Exception Reporter</h2>
 <p><strong>Synthetic data only.</strong> Ingest invoice and payment CSVs,
@@ -2302,6 +2307,7 @@ match carries its reasons; every total reconciles to source rows. Money is
 computed with Decimal, never float. Write-off actions need a human — the
 system proposes, never posts.</p>
 {err_html}
+{duplicate_notice}
 <h3>Upload CSV</h3>
 <form method="post" action="/project_q05/upload">
 <label>Dataset
@@ -2336,12 +2342,13 @@ system proposes, never posts.</p>
         kind = (data.get("kind") or "").strip()
         csv_text = data.get("csv") or ""
         actor = (data.get("actor") or "public-form").strip() or "public-form"
+        duplicate_rows = 0
         conn = self._conn()
         try:
             if kind == "invoices":
                 result = recon_service.ingest_invoices(conn, csv_text, actor=actor)
             elif kind == "payments":
-                result = recon_service.ingest_payments(conn, csv_text, actor=actor)
+                result, duplicate_rows = recon_service.ingest_payments_for_upload(conn, csv_text, actor=actor)
             else:
                 return _html(422, "Q05 — Upload",
                               "<p>Choose <code>invoices</code> or <code>payments</code>.</p>")
@@ -2375,7 +2382,9 @@ system proposes, never posts.</p>
                     notices[f"Data record {issue['row']} (excluding header)"] = " ".join(details) or "Check the row format."
             if len(errors) > 10:
                 notices["More"] = f"{len(errors) - 10} additional issue(s) not shown."
-            return self.q05_upload_page(errors=notices)
+            return self.q05_upload_page(errors=notices, duplicate_rows=duplicate_rows)
+        if duplicate_rows:
+            return self.q05_upload_page(duplicate_rows=duplicate_rows)
         return 303, [("Location", "/project_q05/exceptions")], b""
 
     def q05_run_match_submit(self, environ: dict):

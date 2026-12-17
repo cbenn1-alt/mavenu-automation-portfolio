@@ -362,3 +362,64 @@ def test_browser_aging_label_matches_exact_90_and_91_day_boundary(app, conn, mon
     assert aging["61-90"]["outstanding_cents"] == 1025
     assert aging["90+"]["outstanding_cents"] == 2075
     assert "Over 90 days" not in aging
+
+
+@pytest.mark.parametrize("include_invalid", [False, True])
+def test_browser_payment_upload_reports_only_same_file_repeat_rows(app, conn, include_invalid):
+    from urllib.parse import urlencode
+
+    def upload(csv):
+        return wsgi_call(app, "POST", "/project_q05/upload",
+                         body=urlencode({"kind": "payments", "csv": csv}).encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    header = "payment_id,invoice_ref,customer,amount,paid_date,note\n"
+    payment = "PRIV-KEY,I-1,PRIVATE CUSTOMER,10.25,2026-10-03,PRIVATE NOTE\n"
+    other = "OTHER-KEY,I-2,Other test customer,2.00,2026-10-03,\n"
+    invalid = "INVALID,I-1,PRIVATE REJECTION,invalid-amount,2026-10-03,\n"
+    assert upload(header + other)[0] == 303
+    status, _, page = upload(header + other + payment * 3 + (invalid if include_invalid else ""))
+    assert status == 200
+    assert b"Skipped 2 repeated payment row(s) in this upload." in page
+    assert b'href="/project_q05/exceptions?state=open"' in page
+    assert (b"1 issue(s); 1 inserted." in page) == include_invalid
+    assert all(token not in page for token in (
+        b"PRIV-KEY", b"PRIVATE CUSTOMER", b"PRIVATE NOTE", b"PRIVATE REJECTION", b"invalid-amount",
+    ))
+    cases = reconcile.list_exceptions(conn, state="open", kind="duplicate_payment")
+    assert len(cases) == 1
+    assert len(reconcile.exception_history(conn, cases[0]["id"])) == 1
+    assert reconcile.reconciliation_summary(conn)["total_paid_cents"] == 1225
+    status, headers, page = upload(header + payment)
+    assert status == 303 and headers["Location"] == "/project_q05/exceptions" and not page
+    assert reconcile.list_exceptions(conn, state="open", kind="duplicate_payment") == cases
+
+    status, _, page = upload(header + payment * 2)
+    assert status == 200 and b"Skipped 1 repeated payment row(s)" in page
+    assert reconcile.list_exceptions(conn, state="open", kind="duplicate_payment") == cases
+    assert len(reconcile.exception_history(conn, cases[0]["id"])) == 1
+
+
+def test_browser_payment_repeat_notice_does_not_survive_csv_rollback(app, conn):
+    from urllib.parse import urlencode
+
+    header = "payment_id,invoice_ref,customer,amount,paid_date,note\n"
+    row = "X,I,Synthetic,10.25,2026-10-03,\n"
+    status, _, page = wsgi_call(
+        app, "POST", "/project_q05/upload",
+        body=urlencode({"kind": "payments", "csv": header + row * 2 + '"unterminated\n'}).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 200 and b"Check CSV quoting" in page
+    assert b"repeated payment row(s)" not in page
+    assert reconcile.reconciliation_summary(conn)["payment_count"] == 0
+    assert not reconcile.list_exceptions(conn, kind="duplicate_payment")
+
+
+def test_payment_upload_api_does_not_expose_browser_repeat_count(app):
+    status, _, body = api(app, "POST", "/api/reconciliation/upload",
+                          {"kind": "payments", "csv": PAYMENTS_CSV})
+    assert status == 201
+    result = json.loads(body)
+    assert set(result) == {"kind", "inserted", "skipped_idempotent", "sanitized", "errors", "batch"}
+    assert result["inserted"] == 10 and result["errors"] == []
