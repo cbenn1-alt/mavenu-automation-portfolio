@@ -2711,17 +2711,7 @@ accepted — extraction proposes, a human disposes.</p>
     def p03_document_detail(self, doc_id: str):
         conn = self._conn()
         try:
-            doc = di_service.get_document(conn, doc_id)
-            history = di_service.doc_history(conn, doc_id)
-            # Accepted fields are locked — except when an open
-            # validation_failed exception flags that very field (the
-            # correction escape hatch). Those fields get a Correct form.
-            flagged = {
-                e["field_name"]
-                for e in di_service.list_exceptions(
-                    conn, state="open", kind="validation_failed")
-                if e["ref_public_id"] == doc_id and e["field_name"]
-            }
+            doc, history, flagged = di_service.document_detail(conn, doc_id, include_flags=True)
         finally:
             conn.close()
         field_rows = ""
@@ -3042,8 +3032,7 @@ accepted + proposed + rejected + missing == fields total
         conn = self._conn()
         try:
             try:
-                doc = di_service.get_document(conn, doc_id)
-                history = di_service.doc_history(conn, doc_id)
+                doc, history, _ = di_service.document_detail(conn, doc_id)
             except KeyError as exc:
                 return self._p03_error(exc)
         finally:
