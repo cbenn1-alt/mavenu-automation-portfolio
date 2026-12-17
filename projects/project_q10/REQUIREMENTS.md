@@ -68,3 +68,6 @@ covered by automated tests; see EVIDENCE_MATRIX.md.
   scheduler/worker).
 - No payload schema registry; transforms are field projections, not a
   mapping DSL.
+
+The synthetic operator dashboard reads recent events, lineage counts, rules,
+endpoint state and the latest dead letters from one read snapshot.
