@@ -1071,18 +1071,20 @@ def customer_detail(conn: sqlite3.Connection, public_id: str) -> Optional[dict]:
             cid = customer["id"]
             customer["jobs"] = customer_jobs(conn, cid)
             customer["touches"] = touch_history(conn, cid)
-            customer["events"] = customer_events(conn, cid)
+            customer["events"] = customer_events(conn, cid, recent=True)
         return customer
 
 
 def customer_events(conn: sqlite3.Connection, customer_id: int,
-                    limit: int = 200) -> list[dict]:
+                    limit: int = 200, *, recent: bool = False) -> list[dict]:
+    """Read oldest events by default; recent mode returns the latest slice in audit order."""
+    direction = "DESC" if recent else "ASC"
     rows = conn.execute(
         "SELECT * FROM reactivation_events WHERE customer_id = ? "
-        "ORDER BY id ASC LIMIT ?",
+        f"ORDER BY id {direction} LIMIT ?",
         (customer_id, limit),
     ).fetchall()
-    return [dict(r) for r in rows]
+    return [dict(r) for r in (reversed(rows) if recent else rows)]
 
 
 def rfm_module_info() -> dict:

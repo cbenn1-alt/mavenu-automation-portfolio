@@ -160,3 +160,7 @@ Scoring reads the customer's synthetic job history and persists the resulting
 segment and audit together per customer. Scores must be numeric and between
 0 and 1, inclusive. A failed score or audit leaves that customer unchanged;
 caller transactions are not committed. This does not imply whole-run rollback.
+
+Customer detail includes the latest 200 audit entries in creation order
+within that subset, so recent changes to suppression are not hidden by
+older activity. Older events remain stored.

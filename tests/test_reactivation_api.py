@@ -470,3 +470,32 @@ def test_outbox_matches_attempt_history_when_a_flush_interleaves(app, settings, 
     assert [row["status"] for row in after["outbox"]] == ["sent"]
     assert [row["outbox_id"] for row in after["send_log"]] == [queued[0]["outbox_id"]]
     assert _get(app, "/project_q03/outbox")[0] == 200
+
+
+def test_customer_detail_keeps_recent_suppression_audit_with_bounded_order(app, conn):
+    from mavenu import reactivation as rx
+
+    customer = _seed_customer(app)
+    pid = customer["public_id"]
+    cid = rx.get_customer_by_public_id(conn, pid)["id"]
+    conn.executemany(
+        "INSERT INTO reactivation_events "
+        "(customer_id, event_type, actor, created_at) VALUES (?, 'fixture.history', 'fixture', ?)",
+        ((cid, "2026-10-23T12:00:00+00:00") for _ in range(205)),
+    )
+    conn.commit()
+    oldest = rx.customer_events(conn, cid)
+    path = f"/api/reactivation/customers/{pid}"
+    assert _post(app, path + "/suppression", {"do_not_contact": True})[0] == 200
+    assert _post(app, path + "/complaint", {})[0] == 200
+    status, _, payload = _get(app, path)
+    assert status == 200
+    entries = json.loads(payload)["events"]
+    all_ids = [row["id"] for row in conn.execute(
+        "SELECT id FROM reactivation_events WHERE customer_id = ? ORDER BY id", (cid,),
+    )]
+    assert len(entries) == 200 and [event["id"] for event in entries] == all_ids[-200:]
+    assert [event["event_type"] for event in entries[-2:]] == [
+        "customer.suppression_set", "customer.complaint_recorded",
+    ]
+    assert rx.customer_events(conn, cid) == oldest
