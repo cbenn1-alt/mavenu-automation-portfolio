@@ -577,32 +577,36 @@ def score_customers(
     now_iso = now_dt.isoformat()
     results: list[dict] = []
     for customer in list_customers(conn, limit=10_000):
-        jobs = customer_jobs(conn, customer["id"])
-        features = compute_rfm(
-            [{"job_date": j["job_date"], "amount_cents": j["amount_cents"]}
-             for j in jobs],
-            now=now_dt,
-        )
-        scored = scorer.score(
-            {
-                "recency_days": features.recency_days,
-                "frequency": features.frequency,
-                "monetary_cents": features.monetary_cents,
-            }
-        )
-        segment = segment_for_score(scored.score)
-        conn.execute(
-            """
-            UPDATE reactivation_customers
-            SET segment = ?, dormancy_score = ?, scored_at = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (segment, scored.score, now_iso, now_iso, customer["id"]),
-        )
-        conn.commit()
-        _record_event(
-            conn, customer["id"], "customer.scored", actor,
-            {
+        customer_id = customer["id"]
+        caller_transaction = conn.in_transaction
+        with _reactivation_write(conn):
+            if get_customer(conn, customer_id) is None:
+                continue
+            jobs = customer_jobs(conn, customer_id)
+            features = compute_rfm(
+                [{"job_date": j["job_date"], "amount_cents": j["amount_cents"]}
+                 for j in jobs],
+                now=now_dt,
+            )
+            scored = scorer.score(
+                {
+                    "recency_days": features.recency_days,
+                    "frequency": features.frequency,
+                    "monetary_cents": features.monetary_cents,
+                }
+            )
+            if type(scored.score) not in (int, float) or not 0.0 <= scored.score <= 1.0:
+                raise ValidationError({"dormancy_score": "The scorer must return a number from 0 through 1."})
+            segment = segment_for_score(scored.score)
+            conn.execute(
+                """
+                UPDATE reactivation_customers
+                SET segment = ?, dormancy_score = ?, scored_at = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (segment, scored.score, now_iso, now_iso, customer_id),
+            )
+            detail = {
                 "scorer": scored.scorer,
                 "score": scored.score,
                 "segment": segment,
@@ -612,14 +616,13 @@ def score_customers(
                     "monetary_cents": features.monetary_cents,
                 },
                 "reasons": list(scored.reasons),
-            },
-            created=now_iso,
-        )
-        results.append(
-            {**get_customer(conn, customer["id"]),
-             "score_reasons": list(scored.reasons),
-             "score_flags": list(scored.flags)}
-        )
+            }
+            event_id = _insert_event(conn, customer_id, "customer.scored", actor, detail, now_iso)
+            result = {**get_customer(conn, customer_id), "score_reasons": detail["reasons"],
+                      "score_flags": list(scored.flags)}
+        if not caller_transaction:
+            _print_event(event_id, customer_id, "customer.scored", actor, detail, now_iso)
+        results.append(result)
     return results
 
 
