@@ -799,6 +799,34 @@ def test_purge_rolls_back_after_booking_copy_write_failure(conn):
     assert conn.execute("SELECT value FROM caller_work").fetchone()[0] == "keep"
 
 
+def test_purge_compares_closed_times_by_instant_and_keeps_uncertain_times(conn):
+    cutoff = NOW - timedelta(days=ba.RETENTION_DAYS)
+    east, west = timezone(timedelta(hours=9)), timezone(timedelta(hours=-8))
+    cases = {
+        "older": (cutoff - timedelta(seconds=1)).astimezone(east).isoformat(),
+        "newer": (cutoff + timedelta(seconds=1)).astimezone(west).isoformat(),
+        "exact": cutoff.astimezone(west).isoformat(),
+        "naive": (cutoff - timedelta(days=1)).replace(tzinfo=None).isoformat(),
+        "unknown": "not recorded",
+    }
+    ids = {}
+    for label, stamp in cases.items():
+        pid, _ = run_script(conn, HAPPY_SCRIPT)
+        ids[label] = pid
+        conn.execute("UPDATE booking_conversations SET updated_at = ? WHERE public_id = ?",
+                     (stamp, pid))
+    conn.commit()
+
+    with pytest.raises(ValueError, match="must have a timezone"):
+        ba.purge_old_conversations(conn, now=NOW.replace(tzinfo=None))
+    assert all(ba.get_conversation(conn, pid)["turns"] for pid in ids.values())
+    result = ba.purge_old_conversations(conn, now=NOW.astimezone(east))
+    assert result["conversations"] == 1
+    assert not ba.get_conversation(conn, ids["older"])["turns"]
+    assert all(ba.get_conversation(conn, pid)["turns"]
+               for label, pid in ids.items() if label != "older")
+
+
 def test_purge_keeps_recent_conversations(conn):
     pid, _ = run_script(conn, HAPPY_SCRIPT)
     result = ba.purge_old_conversations(conn, now=NOW)

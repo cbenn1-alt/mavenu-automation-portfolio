@@ -74,7 +74,10 @@ see EVIDENCE_MATRIX.md).
     and handoff metadata are retained. The same purge clears copied
     transcripts and slots in handoff packages and copied slots and window
     text in booking records. All copies are cleared in one database scope;
-    the purge does not commit unrelated caller-owned work.
+    the purge does not commit unrelated caller-owned work. The cutoff is
+    strictly older by UTC instant (at whole-second clock precision); a
+    malformed or timezone-less stored timestamp is retained rather than
+    guessed. An injected purge clock must include a timezone.
 
 A conversation reference is allocated with the session's first write from
 SQLite's monotonic sequence. Creating a session and recording its greeting
