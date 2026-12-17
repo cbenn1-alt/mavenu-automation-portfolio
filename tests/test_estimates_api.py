@@ -602,3 +602,27 @@ def test_q02_browser_rejects_implicit_lifecycle_action_without_mutation(app, set
     after = json.loads(api(app, "GET", json_path)[2])
     assert after["state"] == "accepted"
     assert [e["event_type"] for e in after["events"][len(before["events"]):]] == ["estimate.accepted"]
+
+
+def test_q02_browser_transition_checks_rendered_state_but_opt_out_still_applies(app, settings):
+    pid = create_sent(app, settings, days_ago=1)["public_id"]
+    browser_path = f"/project_q02/estimates/{pid}"
+    json_path = f"/api/estimates/{pid}"
+    status, _, page = wsgi_call(app, "GET", browser_path)
+    assert status == 200
+    assert b'name="expected_state" value="sent"' in page
+    assert api(app, "POST", f"{json_path}/transition", {"to_state": "viewed"})[0] == 200
+    before = json.loads(api(app, "GET", json_path)[2])
+
+    def submit(**fields):
+        return wsgi_call(app, "POST", browser_path, body=urlencode(fields).encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    status, _, body = submit(action="transition", expected_state="sent", to_state="accepted")
+    assert status == 409 and b"Refresh before applying a transition" in body
+    assert json.loads(api(app, "GET", json_path)[2]) == before
+    assert submit(action="unsubscribe", expected_state="sent")[0] == 303
+    opted_out = json.loads(api(app, "GET", json_path)[2])
+    assert opted_out["unsubscribed"] == 1 and opted_out["state"] == "viewed"
+    assert submit(action="transition", expected_state="viewed", to_state="accepted")[0] == 303
+    assert json.loads(api(app, "GET", json_path)[2])["state"] == "accepted"

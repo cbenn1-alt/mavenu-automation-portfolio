@@ -10090,6 +10090,7 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
         trans_form = (
             f"""<form method="post" action="/project_q02/estimates/{estimate['public_id']}">
 <input type="hidden" name="action" value="transition">
+<input type="hidden" name="expected_state" value="{estimate['state']}">
 <label>Move to <select name="to_state" required><option value="" selected>Choose a state</option>{trans_opts}</select></label>
 <label>Decline reason (required only when declining)
 <select name="decline_reason"><option value="" selected>Choose a reason</option>{reason_opts}</select></label>
@@ -10153,9 +10154,14 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
                 else:
                     estimate_service.transition_estimate(
                         conn, public_id, data.get("to_state", ""), f"agent:{actor}",
+                        expected_state=data.get("expected_state"),
                         decline_reason=data.get("decline_reason", ""),
                         decline_note=data.get("decline_note", ""),
                     )
+            except estimate_service.EstimateStateChanged as exc:
+                return _html(409, "Estimate state changed",
+                             f'<p>{html.escape(str(exc))}</p>'
+                             f'<p><a href="/project_q02/estimates/{html.escape(public_id)}">Refresh estimate</a></p>')
             except Exception as exc:
                 conn.close()
                 return _html(400, "Action failed",

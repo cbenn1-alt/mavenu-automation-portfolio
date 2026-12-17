@@ -169,3 +169,9 @@ recording another opt-out event or changing the estimate timestamp.
 Browser lifecycle forms require an explicit `transition` or `unsubscribe`
 action. A missing, blank, or unsupported action returns 400 without changing
 the estimate or audit history. JSON transition and opt-out routes are unchanged.
+
+A rendered browser transition carries the state the operator saw. The writer
+checks that state before changing the estimate or audit. If another operator
+advanced it, the form returns 409 and offers a refresh. Opt-out still applies
+to the current estimate regardless of its lifecycle state; legacy requests
+without an expected state and the existing JSON contract are unchanged.
