@@ -102,3 +102,6 @@ preserving subsecond ordering and accepting equivalent offsets. Naive timestamps
 retain the Q03 convention of UTC. Invalid or reversed bounds are rejected;
 unparseable historical rows cannot contribute evidence. Response window text
 and the synthetic-only label are unchanged.
+
+The browser report displays operator-entered run names and redisplayed date
+filters as literal text. The stored run name and API response are unchanged.

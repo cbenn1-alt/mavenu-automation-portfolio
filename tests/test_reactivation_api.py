@@ -243,3 +243,24 @@ def test_attribution_api_reports_bad_timestamp_as_validation_error(app):
     })
     assert response[0] == 422
     assert b"window_start" in response[2]
+
+
+def test_attribution_browser_preserves_literal_holdout_label(app):
+    label = 'North & South <Seasonal> "Demo"'
+    customer = _seed_customer(app)
+    created = _post(app, "/api/reactivation/holdout", {
+        "run_name": label, "customer_ids": [customer["id"]],
+    })
+    assert created[0] == 200 and _json_body(created)["run_name"] == label
+    query = {
+        "run_name": label,
+        "window_start": "2026-10-01T00:00:00+00:00",
+        "window_end": "2026-10-31T23:59:59Z",
+    }
+    status, _, body = _get_qs(app, "/project_q03/attribution", query)
+    assert status == 200
+    escaped = b"North &amp; South &lt;Seasonal&gt; &quot;Demo&quot;"
+    assert b"Holdout report " in body and escaped in body
+    assert b'value="' + escaped + b'"' in body
+    status, _, body = _get_qs(app, "/api/reactivation/attribution", query)
+    assert status == 200 and json.loads(body)["run_name"] == label
