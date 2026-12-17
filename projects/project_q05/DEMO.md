@@ -1,72 +1,59 @@
-# Q05 — Demo Script
+# Invoice reconciliation demo
 
-Audience: a hiring manager or bank stakeholder. Everything is synthetic.
-Talking points are honest — say what the system *does*, not what it
-pretends to be.
-
-## Setup (2 min)
+Use a fresh local database and the synthetic rows below. This exercise does
+not connect to a bank, send messages, or post accounting entries.
 
 ```bash
-cd mavenu-portfolio
-python3 run.py --port 8123 --db /tmp/q05-demo.db
-# open http://localhost:8123/project_q05
+demo_dir=$(mktemp -d)
+python3 run.py --port 8123 --db "$demo_dir/reconciliation.db"
 ```
 
-## Act 1 — Ingest (2 min)
+Open [Invoice reconciliation](http://localhost:8123/project_q05).
 
-Paste the invoice CSV, then the payment CSV from `TEST_PLAN.md` §1
-(the 8-invoice / 11-payment hand-built fixture — keep it handy in a
-scratch file).
+## Import and review the repeated payment
 
-Talking points:
-- "Row-level validation: a bad row gets a row number and a reason; it
-  never kills the batch."
-- "Formula cells are neutralized on ingest — `=cmd|...` arrives as
-  literal text. That's CSV injection, and the demo defends against it."
-- "Re-ingest the same file: zero new rows. Natural keys are the
-  idempotency story."
+Select **invoices** in the Dataset menu, paste the CSV, and select
+**Ingest CSV**:
 
-## Act 2 — Match (3 min)
+```csv
+invoice_id,customer,amount,issued_date,due_date
+DEMO-INV-1,Example Sheet Metal,100.00,2026-10-01,2026-10-31
+```
 
-Press **Run match**, then open `/project_q05/exceptions`.
+The invoice upload opens the queue. Select **Upload / run match** to return.
 
-Talking points:
-- "Exact pass first: payment references that normalize to an invoice ID.
-  Structural — it can't false-match by construction."
-- "Fuzzy pass: amount, date window, ID overlap — each with a documented
-  weight. Every match stores *why* it matched. That's the thesis:
-  reconciliation you can audit."
-- "Below the 0.75 threshold, the matcher refuses to guess — it routes to
-  a human with the candidate score breakdown. Zero silent auto-matches."
-- "One payment was a within-batch duplicate: it raised a visible
-  exception and was NOT double-counted."
+Select **payments** and ingest the next CSV. The second row repeats
+the first on purpose:
 
-## Act 3 — Work an exception (2 min)
+```csv
+payment_id,invoice_ref,customer,amount,paid_date,note
+DEMO-PAY-1,DEMO-INV-1,Example Sheet Metal,60.00,2026-10-15,Synthetic payment
+DEMO-PAY-1,DEMO-INV-1,Example Sheet Metal,60.00,2026-10-15,Synthetic payment
+```
 
-Open the `partial_payment` on INV-0003.
+The result says **Skipped 1 repeated payment row(s) in this upload.** Follow
+the link to open duplicate-payment exceptions. The queue contains one
+`duplicate_payment` case and does not show other exception types.
 
-Talking points:
-- "The queue proposes a next action: 'follow up on the $1,500.00
-  balance' — it never posts anything itself."
-- Move it `open → investigating → resolved`. Show the actor-stamped
-  history.
-- "Write-off is terminal and human-only. The system proposes; a person
-  authorizes."
+## Work the case without losing your place
 
-## Act 4 — Reports (2 min)
+Open the duplicate case and change it to **investigating**. The case
+history records the transition. Use **Back to queue**: the original
+`state=open&kind=duplicate_payment` filter is still applied, so the
+moved case no longer appears. Select **investigating** with the same kind
+to find it again. After reviewing the repeat, mark the case **resolved**.
+These transitions change the review status, not the payment amount.
 
-Open `/project_q05/reports`.
+## Match and verify the totals
 
-Talking points:
-- "The reconciliation identity at the top: outstanding minus overpaid
-  equals invoiced minus matched-paid. It's checked in tests against
-  independent SQL — every total traces to source rows."
-- "Aging buckets sum to the outstanding total. Exception aging shows
-  what's sitting."
+Return to [Invoice reconciliation](http://localhost:8123/project_q05) and
+select **Run match**. The single stored payment matches the exact invoice
+reference. Open [Reports](http://localhost:8123/project_q05/reports):
+invoiced is **$100.00**, paid and matched-paid are **$60.00**, and
+outstanding is **$40.00**. There is a separate partial-payment case in the
+open queue. The duplicate is not counted twice.
 
-## Close (30 sec)
-
-"Month-end was a spreadsheet and a prayer. This is a matcher that
-explains every pairing, queues every exception with a next step, and
-produces a reconciliation summary you can defend line by line. All
-synthetic data — it's an engineering artifact, not accounting software."
+For a fuller scoring and aging example, use the separate fresh-database
+fixture in [the test plan](TEST_PLAN.md#1-hand-built-fixture-the-core).
+Candidate scores support review; they are not guarantees of correct
+matching. Operator names in this demo are labels, not authenticated identities.

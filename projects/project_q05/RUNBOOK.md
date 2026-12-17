@@ -13,11 +13,13 @@ Migration 008 applies automatically on startup.
 ## Run the tests
 
 ```bash
-.venv/bin/python -m pytest tests/test_reconciliation.py tests/test_reconciliation_api.py -q  # expect: 56 passed
-.venv/bin/python -m pytest tests/ -q                                                         # expect: 693 passed
+.venv/bin/python -m pytest tests/test_reconciliation.py tests/test_reconciliation_api.py -q
+.venv/bin/python -m pytest tests/ -q
 ```
 
 ## Operate the demo
+
+For the copy-paste walkthrough and expected totals, see [the demo](DEMO.md).
 
 1. **Ingest:** open `/project_q05` — paste an invoice CSV or a payment
    CSV and submit. Example invoices:
@@ -31,14 +33,18 @@ Migration 008 applies automatically on startup.
    payment_id,invoice_ref,customer,amount,paid_date,note
    PAY-0001,INV-0001,Acme Test Co,1200.00,2026-09-28,Check 4410
    ```
-   The result page reports inserted / skipped-idempotent / sanitized /
-   row-error counts.
+   The browser shows validation feedback or opens the exception queue
+   on an ordinary successful upload. When a payment repeats within the
+   same file, the browser shows a repeat count and links to the open
+   duplicate-payment queue. The API returns structured import counts.
 2. **Match:** press "Run match" (or `POST /api/reconciliation/run-match`).
    The exact pass runs, then the fuzzy pass; the open-exception queue is
    rebuilt idempotently.
 3. **Work the queue:** `/project_q05/exceptions` — open an exception,
    read its suggested next action, then transition it:
    `open → investigating → resolved` (or `written_off` — human only).
+   The state and kind filters are preserved when returning. If the case
+   moved to another state, select that state to find it again.
 4. **Reports:** `/project_q05/reports` — reconciliation summary
    (check the identity line: outstanding − overpaid == invoiced −
    matched-paid), aging buckets, exception aging.
