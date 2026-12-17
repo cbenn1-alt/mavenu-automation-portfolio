@@ -347,3 +347,24 @@ def test_holdout_validation_keeps_saved_cohort_and_reports_bad_fields(app):
     assert status == 200
     report = json.loads(body)
     assert report["treated"]["total"] + report["control"]["total"] == 1
+
+
+def test_job_amount_validation_preserves_exact_whole_cents_without_partial_writes(app):
+    customer = _seed_customer(app)
+    pid = customer["public_id"]
+    jobs_url = f"/api/reactivation/customers/{pid}/jobs"
+    detail_url = f"/api/reactivation/customers/{pid}"
+    before = _json_body(_get(app, detail_url))
+    valid = {"job_ref": "EXACT-CENTS", "service_type": "roofing", "job_date": "2026-10-01"}
+    for amount in (True, False, 12.99, 12.0, 0, -1, 2**63, "Infinity", "12.00", "1_000", "9" * 80):
+        status, _, body = _post(app, jobs_url, {**valid, "amount_cents": amount})
+        assert status == 422 and b"amount_cents" in body
+        after = _json_body(_get(app, detail_url))
+        assert after["jobs"] == before["jobs"] and after["events"] == before["events"]
+
+    status, _, body = _post(app, jobs_url, {**valid, "amount_cents": " +0009223372036854775807 "})
+    assert status == 201 and json.loads(body)["amount_cents"] == 2**63 - 1
+    status, _, body = _post(app, jobs_url, {**valid, "job_ref": "EXACT-ONE", "amount_cents": 1})
+    assert status == 201 and json.loads(body)["amount_cents"] == 1
+    amounts = [row["amount_cents"] for row in _json_body(_get(app, detail_url))["jobs"]]
+    assert 2**63 - 1 in amounts and 1 in amounts
