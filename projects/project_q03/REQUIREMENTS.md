@@ -164,3 +164,7 @@ caller transactions are not committed. This does not imply whole-run rollback.
 Customer detail includes the latest 200 audit entries in creation order
 within that subset, so recent changes to suppression are not hidden by
 older activity. Older events remain stored.
+
+The browser outbox shows the current suppression reason beside affected queued
+rows. This read-only warning uses the same snapshot and clock for all displayed
+rows and does not change queue status or create a delivery attempt.

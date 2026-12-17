@@ -866,6 +866,29 @@ def outbox_detail(conn: sqlite3.Connection) -> tuple[list[dict], list[dict]]:
         return outbox(conn), send_log(conn)
 
 
+def operator_outbox_detail(
+    conn: sqlite3.Connection, *, now: Optional[datetime] = None,
+) -> tuple[list[dict], list[dict], dict[int, str]]:
+    """Read the outbox and current customer controls at one snapshot and clock."""
+    moment = _now_or(now)
+    with _reactivation_read(conn):
+        rows, log = outbox(conn), send_log(conn)
+        customer_ids = {row["customer_id"] for row in rows if row["status"] == "queued"}
+        reasons = {}
+        if customer_ids:
+            placeholders = ", ".join("?" for _ in customer_ids)
+            customers = conn.execute(
+                "SELECT id, do_not_contact, complaint_at, active_job "
+                f"FROM reactivation_customers WHERE id IN ({placeholders})",
+                tuple(sorted(customer_ids)),
+            )
+            for customer in customers:
+                reason = suppression_reason(dict(customer), moment)
+                if reason:
+                    reasons[customer["id"]] = reason
+        return rows, log, reasons
+
+
 def flush_outbox(
     conn: sqlite3.Connection,
     adapter: Optional[MessageAdapter] = None,

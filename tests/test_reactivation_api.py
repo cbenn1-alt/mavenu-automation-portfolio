@@ -499,3 +499,24 @@ def test_customer_detail_keeps_recent_suppression_audit_with_bounded_order(app, 
         "customer.suppression_set", "customer.complaint_recorded",
     ]
     assert rx.customer_events(conn, cid) == oldest
+
+
+def test_browser_outbox_shows_current_suppression_only_for_affected_queued_customer(app):
+    blocked = _seed_customer(app)
+    eligible = _seed_customer(app)
+    assert _post(app, "/api/reactivation/score", {})[0] == 200
+    assert _post(app, "/api/reactivation/winback-run", {})[0] == 200
+    assert _post(app, f"/api/reactivation/customers/{blocked['public_id']}/suppression",
+                 {"do_not_contact": True})[0] == 200
+    api_path = "/api/reactivation/outbox"
+    before = _json_body(_get(app, api_path))
+    assert before["send_log"] == []
+    status, _, page = _get(app, "/project_q03/outbox")
+    assert status == 200
+    for customer, warning in ((blocked, True), (eligible, False)):
+        row = next(row for row in before["outbox"] if row["customer_id"] == customer["id"])
+        key = row["idempotency_key"].encode()
+        rendered = next(item for item in page.split(b"</tr>") if key in item)
+        assert b">queued</span>" in rendered
+        assert (b"Currently suppressed: Do not contact" in rendered) is warning
+    assert _json_body(_get(app, api_path)) == before
