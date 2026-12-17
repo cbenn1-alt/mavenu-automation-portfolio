@@ -51,6 +51,24 @@ def test_priority_decay_formula(conn):
     assert entry["priority"] == pytest.approx(0.3)
 
 
+@pytest.mark.parametrize(("hours", "expected"), [(0, 0.6), (24, 0.3), (48, 0.15), (72, 0.075)])
+def test_priority_repeats_24_hour_half_life(hours, expected):
+    assert mc.priority_of(0.6, hours) == expected
+
+
+def test_queue_uses_repeated_half_life_and_clamps_future_age(conn):
+    mc.ingest_event(conn, {"timestamp": ts(48), "caller_id": "7015550101"}, now=T0)
+    mc.ingest_event(conn, {"timestamp": ts(-1), "caller_id": "7015550102"}, now=T0)
+    conn.executemany(
+        "UPDATE missed_calls SET urgency_score = ? WHERE public_id = ?",
+        ((0.6, "MC-000001"), (0.18, "MC-000002")),
+    )
+    queue = mc.priority_queue(conn, now=T0)
+    assert [(row["public_id"], row["age_hours"], row["priority"]) for row in queue] == [
+        ("MC-000002", 0.0, 0.18), ("MC-000001", 48.0, 0.15),
+    ]
+
+
 def test_queue_excludes_non_pending(conn):
     mc.ingest_event(conn, {"timestamp": ts(1), "caller_id": "7015550101"}, now=T0)
     mc.log_outcome(conn, "MC-000001", "attempted", "agent:demo", now=T0)
@@ -352,7 +370,8 @@ def test_api_dashboard_and_sweep(app):
     assert json.loads(body)["escalated"] == ["MC-000001"]
 
 
-def test_api_queue_lists_pending(app):
+def test_api_queue_lists_pending(app, monkeypatch):
+    monkeypatch.setattr(mc, "_now_or", lambda now: T0 if now is None else now)
     json_call(app, "POST", "/api/missed-calls",
               {"timestamp": "2026-10-23T10:00:00", "caller_id": "7015550142"})
     status, _, body = json_call(app, "GET", "/api/missed-calls/queue")

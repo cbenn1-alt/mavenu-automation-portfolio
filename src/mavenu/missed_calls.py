@@ -530,7 +530,7 @@ def _age_hours(missed_at: str, now: datetime) -> float:
 def priority_of(urgency_score: float, age_hours: float) -> float:
     """priority = score x age decay. Older calls decay: halves every 24h."""
     return round(
-        urgency_score / (1.0 + age_hours / _AGE_DECAY_HALF_LIFE_HOURS), 4
+        urgency_score * 2.0 ** (-age_hours / _AGE_DECAY_HALF_LIFE_HOURS), 4
     )
 
 
