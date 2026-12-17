@@ -618,3 +618,46 @@ def test_browser_outcome_rejects_stale_state_for_otherwise_valid_close(app):
     event, = lost["events"][len(attempted["events"]):]
     assert (event["event_type"], event["actor"], event["from_state"], event["to_state"]) == (
         "call.lost", "agent:operator", "attempted", "lost")
+
+
+def test_browser_claim_rejects_stale_assignment_but_allows_fresh_reassignment(app):
+    status, _, _ = json_call(app, "POST", "/api/missed-calls",
+                             {"timestamp": "2026-10-23T10:00:00", "caller_id": "7015550142"})
+    assert status == 201
+    page = "/project_q01/calls/MC-000001"
+    api_path = "/api/missed-calls/MC-000001"
+
+    def call():
+        return json.loads(json_call(app, "GET", api_path)[2])
+
+    def assign(name, expected=None):
+        form = f"action=claim&assignee={name}&actor=operator"
+        if expected is not None:
+            form += f"&expected_assignee={expected}"
+        return wsgi_call(app, "POST", page, body=form.encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    assert b'name="expected_assignee" value=""' in wsgi_call(app, "GET", page)[2]
+    assert json_call(app, "POST", api_path + "/claim",
+                     {"assignee": "Alex", "actor": "other operator"})[0] == 200
+    alex = call()
+    assert alex["state"] == "pending" and alex["assigned_to"] == "Alex"
+    status, _, body = assign("Jordan", "")
+    assert status == 409 and b"Refresh call" in body
+    assert call() == alex
+
+    assert b'name="expected_assignee" value="Alex"' in wsgi_call(app, "GET", page)[2]
+    assert assign("Jordan", "Alex")[0] == 303
+    jordan = call()
+    assert jordan["state"] == "pending" and jordan["assigned_to"] == "Jordan"
+    event, = jordan["events"][len(alex["events"]):]
+    assert (event["event_type"], event["actor"]) == ("call.claimed", "agent:operator")
+    assert assign("Taylor")[0] == 303
+    assert call()["assigned_to"] == "Taylor"
+
+    assert json_call(app, "POST", api_path + "/outcome",
+                     {"to_state": "attempted", "actor": "other operator"})[0] == 200
+    attempted = call()
+    status, _, body = assign("Jordan", "Taylor")
+    assert status == 409 and b"Refresh call" in body
+    assert call() == attempted
