@@ -757,18 +757,29 @@ def purge_old_conversations(
     """
     from datetime import timedelta
 
-    cutoff = (_now_or(now) - timedelta(days=retention_days)).isoformat(timespec="seconds")
+    clock = _now_or(now)
+    if clock.utcoffset() is None:
+        raise ValueError("Retention clock must have a timezone.")
+    cutoff = clock.astimezone(timezone.utc).replace(microsecond=0) - timedelta(days=retention_days)
     with _booking_scope(conn):
-        ids = [
-            r["id"]
-            for r in conn.execute(
-                """
-                SELECT id FROM booking_conversations
-                WHERE state IN ('booked', 'handoff') AND updated_at < ?
-                """,
-                (cutoff,),
-            ).fetchall()
-        ]
+        ids = []
+        rows = conn.execute(
+            """
+            SELECT id, updated_at FROM booking_conversations
+            WHERE state IN ('booked', 'handoff')
+            """
+        )
+        for row in rows:
+            try:
+                updated = datetime.fromisoformat(row["updated_at"])
+                if updated.utcoffset() is None:
+                    continue
+                updated_utc = updated.astimezone(timezone.utc)
+            except (TypeError, ValueError, OverflowError):
+                # Keep the transcript if its retention deadline cannot be determined.
+                continue
+            if updated_utc < cutoff:
+                ids.append(row["id"])
         turns = slots = 0
         for cid in ids:
             cur = conn.execute("DELETE FROM booking_turns WHERE conversation_id = ?", (cid,))
