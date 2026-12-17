@@ -10475,9 +10475,7 @@ scorer <code>{info['scorer']}</code></p>
     def q03_segments(self):
         conn = self._conn()
         try:
-            report = rx_service.segment_report(conn)
-            lists = {s["segment"]: rx_service.list_customers(conn, segment=s["segment"])
-                     for s in report["segments"]}
+            report, lists = rx_service.segment_detail(conn)
         finally:
             conn.close()
         cards = ""
@@ -10486,8 +10484,8 @@ scorer <code>{info['scorer']}</code></p>
                 f"<tr><td><code>{c['public_id']}</code></td>"
                 f"<td>{c['customer_name']}</td>"
                 f"<td>{c['dormancy_score']:.3f}</td>"
-                f"<td>{'yes' if (c['do_not_contact'] or c['complaint_at'] or c['active_job']) else 'no'}</td></tr>"
-                for c in lists[s["segment"]]
+                f"<td>{'yes' if suppressed else 'no'}</td></tr>"
+                for c, suppressed in lists[s["segment"]]
             ) or '<tr><td colspan="4"><em>No customers in this segment.</em></td></tr>'
             cards += f"""
 <div class="card"><h2>{s['segment'].capitalize()} — {s['customers']} customers
