@@ -608,3 +608,42 @@ def test_browser_invoice_reimport_explains_conflict_without_echoing_values(app, 
     assert not any(s in page for s in (b"PRIV-ID", b"PRIV-NAME", b"15000.09", b"2026-11-03"))
     summary = reconcile.reconciliation_summary(conn)
     assert summary["total_invoiced_cents"] == 1025 and summary["invoice_count"] == 1
+
+
+@pytest.mark.parametrize("kind,header,original,mixed,table", [
+    ("invoices", "invoice_id,customer,amount,issued_date,due_date",
+     "SYN-ORIGINAL,Test,10.25,2026-10-01,2026-10-31",
+     "SYN-ORIGINAL,Changed,10.26,2026-10-01,2026-10-31\n"
+     "SYN-NEW,Test,20.00,2026-10-01,2026-10-31", "recon_invoices"),
+    ("payments", "payment_id,invoice_ref,customer,amount,paid_date,note",
+     "SYN-ORIGINAL,I-1,Test,10.25,2026-10-15,Original note",
+     "SYN-ORIGINAL,I-1,Changed,10.26,2026-10-15,Other note\n"
+     "SYN-NEW,I-2,Test,20.00,2026-10-15,\n"
+     "SYN-NEW,I-2,Test,20.00,2026-10-15,", "recon_payments"),
+])
+def test_browser_malformed_mixed_import_reports_file_rollback(app, conn, kind, header, original, mixed, table):
+    from urllib.parse import urlencode
+
+    def upload(rows):
+        return wsgi_call(app, "POST", "/project_q05/upload",
+                         body=urlencode({"kind": kind, "csv": header + "\n" + rows + "\n"}).encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    assert upload(original)[0] == 303
+    saved = [tuple(row) for row in conn.execute(f"SELECT * FROM {table}")]
+    assert len(saved) == 1
+    status, _, page = upload(mixed + '\n"unfinished')
+    assert status == 200
+    assert b"File rejected; no rows imported." in page
+    assert b"Check CSV quoting and field separators." in page
+    assert all(token not in page for token in (b"SYN-NEW", b"SYN-ORIGINAL", b"10.26", b"unfinished"))
+    assert b"repeated payment row(s)" not in page
+    assert b"already exists with different" not in page
+    assert [tuple(row) for row in conn.execute(f"SELECT * FROM {table}")] == saved
+    assert not reconcile.list_exceptions(conn)
+    assert conn.execute("SELECT COUNT(*) FROM recon_exception_events").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM recon_runs").fetchone()[0] == 2
+
+    status, _, page = upload(mixed)
+    assert status == 200 and b"1 issue(s); 1 inserted." in page
+    assert len(conn.execute(f"SELECT * FROM {table}").fetchall()) == 2
