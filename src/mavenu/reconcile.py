@@ -454,14 +454,17 @@ def _upsert_open_exception(
     moment: datetime,
     actor: str = "system",
     events: list[int] | None = None,
+    reuse_investigating: bool = False,
 ) -> int:
-    """Create an open exception, or return the existing open one (idempotent)."""
+    """Reuse the matching case without rewriting its evidence or history."""
     existing = conn.execute(
         """
         SELECT id FROM recon_exceptions
-        WHERE kind = ? AND ref_type = ? AND ref_public_id = ? AND state = 'open'
+        WHERE kind = ? AND ref_type = ? AND ref_public_id = ? AND (state = 'open' OR (? AND state = 'investigating'))
+        ORDER BY CASE state WHEN 'investigating' THEN 0 ELSE 1 END, id
+        LIMIT 1
         """,
-        (kind, ref_type, ref_public_id),
+        (kind, ref_type, ref_public_id, reuse_investigating),
     ).fetchone()
     if existing:
         return existing["id"]
