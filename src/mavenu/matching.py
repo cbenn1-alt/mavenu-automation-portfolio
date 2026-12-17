@@ -266,7 +266,7 @@ def _run_match(conn, config, actor, now, events):
                 detail={"reason": reason, "normalized_reference": norm_ref,
                         "payment_id": pay["payment_id"], "candidates": candidates},
                 suggested_action="Compare the source invoices before assigning this payment.",
-                moment=moment, actor=actor, events=events,
+                moment=moment, actor=actor, events=events, reuse_investigating=True,
             )
             stats["review_routed"] += 1
             matched_payments.add(pay["id"])  # do not let fuzzy scoring bypass ambiguity
@@ -402,7 +402,7 @@ def _run_match(conn, config, actor, now, events):
                 ),
                 moment=moment,
                 actor=actor,
-                events=events,
+                events=events, reuse_investigating=True,
             )
             stats["review_routed"] += 1
             matched_payments.add(pay["id"])  # reviewed, not silently unmatched
@@ -492,7 +492,7 @@ def _rebuild_exceptions(conn, moment, actor, events):
                     "statement/reminder or confirm the payment was recorded elsewhere."
                 ),
                 moment=moment, actor=actor,
-                events=events,
+                events=events, reuse_investigating=True,
             )
             counts["unmatched_invoice"] += 1
         elif diff < 0:
@@ -512,7 +512,7 @@ def _rebuild_exceptions(conn, moment, actor, events):
                     "without human authorization."
                 ),
                 moment=moment, actor=actor,
-                events=events,
+                events=events, reuse_investigating=True,
             )
             counts["partial_payment"] += 1
         elif diff > 0:
@@ -531,16 +531,16 @@ def _rebuild_exceptions(conn, moment, actor, events):
                     "refund it or apply it as a credit — a human decides."
                 ),
                 moment=moment, actor=actor,
-                events=events,
+                events=events, reuse_investigating=True,
             )
             counts["overpaid_invoice"] += 1
 
-    # Payments with no match and no open review_candidate -> unmatched_payment.
+    # Payments with no match and no active review_candidate -> unmatched_payment.
     review_open = {
         r["ref_public_id"]
         for r in conn.execute(
             "SELECT ref_public_id FROM recon_exceptions "
-            "WHERE state = 'open' AND kind = 'review_candidate'"
+            "WHERE state IN ('open', 'investigating') AND kind = 'review_candidate' AND ref_type = 'payment'"
         ).fetchall()
     }
     for pid, pay in payments.items():
@@ -560,7 +560,7 @@ def _rebuild_exceptions(conn, moment, actor, events):
                 "invoice and apply it, or refund if unidentifiable."
             ),
             moment=moment, actor=actor,
-            events=events,
+            events=events, reuse_investigating=True,
         )
         counts["unmatched_payment"] += 1
 

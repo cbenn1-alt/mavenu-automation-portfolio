@@ -1032,3 +1032,27 @@ def test_reconciliation_rejects_bad_grouping_without_losing_following_invoice(co
     assert result["inserted"] == 1
     assert result["errors"][0]["row"] == 1 and "amount" in result["errors"][0]
     assert tuple(conn.execute("SELECT invoice_id, amount_cents FROM recon_invoices").fetchone()) == ("GOOD", 123450)
+
+
+def test_matching_rerun_reuses_investigating_review_and_preserves_history(conn):
+    load_fixture(conn)
+    first = run_match(conn, actor="test", now=NOW)
+    review = next(row for row in first["decisions"] if row["decision"] == "review-routed")
+    case_id = review["exception_id"]
+    payment = review["payment_id"]
+    transition_exception(conn, case_id, "investigating", actor="operator", now=NOW)
+
+    def payment_cases():
+        return [tuple(row) for row in conn.execute(
+            "SELECT id, kind, state, detail_json FROM recon_exceptions "
+            "WHERE ref_type = 'payment' AND ref_public_id = ? ORDER BY id", (payment,),
+        )]
+
+    before = payment_cases()
+    rerun = run_match(conn, actor="test", now=NOW)
+    assert next(row for row in rerun["decisions"] if row["payment_id"] == payment)["exception_id"] == case_id
+    assert payment_cases() == before
+    assert [event["to_state"] for event in exception_history(conn, case_id)] == ["open", "investigating"]
+    transition_exception(conn, case_id, "resolved", actor="operator", now=NOW)
+    again = run_match(conn, actor="test", now=NOW)
+    assert next(row for row in again["decisions"] if row["payment_id"] == payment)["exception_id"] != case_id

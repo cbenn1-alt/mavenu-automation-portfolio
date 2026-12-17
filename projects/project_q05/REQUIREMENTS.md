@@ -44,3 +44,8 @@ Exception aging uses the as-of clock's calendar (UTC by default); equivalent
 creation instants have the same age regardless of their stored offsets. Naive
 timestamps and clocks retain their UTC interpretation. Invoice due dates stay
 calendar dates and are not timezone-converted.
+
+Matching reruns reuse the same open or investigating case for the same
+exception kind and reference, without changing its evidence or event history.
+Terminal cases remain historical. Within-batch duplicate ingest handling is
+unchanged.
