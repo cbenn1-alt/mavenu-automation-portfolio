@@ -10117,7 +10117,7 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
 <input type="hidden" name="action" value="transition">
 <label>Move to <select name="to_state">{trans_opts}</select></label>
 <label>Decline reason (required only when declining)
-<select name="decline_reason">{reason_opts}</select></label>
+<select name="decline_reason"><option value="" selected>Choose a reason</option>{reason_opts}</select></label>
 <label>Decline note <input name="decline_note" placeholder="optional"></label>
 <label>Your name <input name="actor" value="agent"></label>
 <p><button type="submit">Apply transition</button></p></form>"""

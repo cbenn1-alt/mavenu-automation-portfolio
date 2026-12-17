@@ -477,3 +477,30 @@ def test_q02_outbox_reads_preserve_caller_transaction(app, settings):
         assert not es.get_estimate(conn, estimate["public_id"])["unsubscribed"]
     finally:
         conn.close()
+
+
+def test_q02_browser_decline_reason_requires_an_explicit_choice(app, settings):
+    estimate = create_sent(app, settings, days_ago=1)
+    pid = estimate["public_id"]
+    path = f"/project_q02/estimates/{pid}"
+    detail_path = f"/api/estimates/{pid}"
+    status, _, page = wsgi_call(app, "GET", path)
+    assert status == 200
+    assert b'<select name="decline_reason"><option value="" selected>' in page
+
+    def submit(state, reason):
+        form = urlencode({"action": "transition", "to_state": state, "decline_reason": reason})
+        return wsgi_call(app, "POST", path, body=form.encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    before = json.loads(api(app, "GET", detail_path)[2])
+    status, _, _ = submit("declined", "")
+    assert status == 400
+    assert json.loads(api(app, "GET", detail_path)[2]) == before
+
+    assert submit("viewed", "")[0] == 303
+    assert json.loads(api(app, "GET", detail_path)[2])["state"] == "viewed"
+    assert submit("declined", "timing")[0] == 303
+    result = json.loads(api(app, "GET", detail_path)[2])
+    assert result["state"] == "declined"
+    assert result["decline_reason"] == "timing"
