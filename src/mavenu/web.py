@@ -2050,10 +2050,10 @@ with <code>{{"status": "claimed"|"resolved"}}</code>.</p>
         finally:
             conn.close()
         rows = "".join(
-            f"<tr><td>{b['booking_ref']}</td>"
-            f"<td>{b['conversation_public_id']}</td>"
-            f"<td>{b['adapter_name']}</td><td>{b['slot_when']}</td>"
-            f"<td>{b['created_at']}</td></tr>"
+            f"<tr><td>{html.escape(b['booking_ref'])}</td>"
+            f"<td>{html.escape(b['conversation_public_id'])}</td>"
+            f"<td>{html.escape(b['adapter_name'])}</td><td>{html.escape(b['slot_when'])}</td>"
+            f"<td>{html.escape(b['created_at'])}</td></tr>"
             for b in bookings
         ) or "<tr><td colspan='5'>No bookings yet. Synthetic demo data only.</td></tr>"
         body = f"""
