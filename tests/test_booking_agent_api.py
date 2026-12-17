@@ -385,7 +385,7 @@ const vm = require("node:vm");
 const assert = require("node:assert/strict");
 const id = process.argv[1];
 const code = require("node:fs").readFileSync(0, "utf8");
-async function scenario(expectedStatus, nextStatus, response, message) {
+async function scenario(expectedStatus, nextStatus, response, message, timesOut = false) {
   let requests = 0;
   const note = {textContent: ""};
   const button = {
@@ -399,13 +399,25 @@ async function scenario(expectedStatus, nextStatus, response, message) {
     assert.equal(url, "/api/booking-agent/handoffs/" + id);
     assert.equal(options.method, "POST");
     assert.deepEqual(JSON.parse(options.body), {status: nextStatus, expected_status: expectedStatus});
-    return response();
+    return response(options.signal);
   }
-  vm.runInNewContext(code, {document, fetch});
+  let expire;
+  vm.runInNewContext(code, {
+    document, fetch, AbortController,
+    setTimeout(callback, delay) { assert.equal(delay, 15000); expire = callback; return 1; },
+    clearTimeout(token) { assert.equal(token, 1); expire = null; }
+  });
   const pending = button.click();
   assert.equal(note.textContent, "Saving…");
   await button.click();
+  if (timesOut) {
+    // The success status arrived but its body never finishes.
+    await Promise.resolve();
+    assert.equal(typeof expire, "function");
+    expire();
+  }
   await pending;
+  assert.equal(expire, null);
   assert.equal(note.textContent, message);
   assert.equal(button.disabled, true);
   await button.click();
@@ -418,6 +430,11 @@ async function scenario(expectedStatus, nextStatus, response, message) {
     "Saved. Refresh to update this view.");
   await scenario("claimed", "resolved", () => ({status: 200, json: async () => ({id: +id, status: "claimed"})}),
     "Could not confirm the update. Refresh before acting.");
+  await scenario("open", "claimed", signal => ({status: 200,
+    json: () => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(Error("demo wait elapsed")));
+    })}),
+    "Could not confirm the update. Refresh before acting.", true);
   await scenario("open", "claimed", () => { throw Error("network unavailable"); },
     "Could not confirm the update. Refresh before acting.");
 })().catch(error => { console.error(error); process.exitCode = 1; });
