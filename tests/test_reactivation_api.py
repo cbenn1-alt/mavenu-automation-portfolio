@@ -368,3 +368,50 @@ def test_job_amount_validation_preserves_exact_whole_cents_without_partial_write
     assert status == 201 and json.loads(body)["amount_cents"] == 1
     amounts = [row["amount_cents"] for row in _json_body(_get(app, detail_url))["jobs"]]
     assert 2**63 - 1 in amounts and 1 in amounts
+
+
+def test_customer_detail_uses_one_snapshot_for_job_history_and_audit(app, settings, monkeypatch):
+    from mavenu import reactivation as rx
+    from mavenu.db import get_connection
+
+    customer = _seed_customer(app)
+    path = f"/api/reactivation/customers/{customer['public_id']}"
+    before = _json_body(_get(app, path))
+    original = rx.customer_jobs
+
+    def interleave(reader, customer_id):
+        rows = original(reader, customer_id)
+        writer = get_connection(settings.db_path)
+        try:
+            rx.add_job(writer, customer_id, job_ref="SYNTH-LATE", service_type="hvac",
+                       job_date="2026-10-20T12:00:00Z", amount_cents=55001)
+        finally:
+            writer.close()
+        return rows
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rx, "customer_jobs", interleave)
+        response = _get(app, path)
+        assert response[0] == 200 and _json_body(response) == before
+    after = _json_body(_get(app, path))
+    assert [row["job_ref"] for row in after["jobs"]] == ["JOB-1", "SYNTH-LATE"]
+    assert len(after["events"]) == len(before["events"]) + 1
+    assert any(row["event_type"] == "job.recorded" and "SYNTH-LATE" in row["detail"]
+               for row in after["events"])
+
+
+def test_customer_detail_keeps_caller_transaction_open(app):
+    from mavenu import reactivation as rx
+
+    customer = _seed_customer(app)
+    conn = app._conn()
+    try:
+        conn.execute("BEGIN")
+        rx.add_job(conn, customer["id"], job_ref="SYNTH-PENDING", service_type="hvac",
+                   job_date="2026-10-20T12:00:00Z", amount_cents=55001)
+        assert len(rx.customer_detail(conn, customer["public_id"])["jobs"]) == 2
+        assert conn.in_transaction
+        conn.rollback()
+        assert len(rx.customer_detail(conn, customer["public_id"])["jobs"]) == 1
+    finally:
+        conn.close()

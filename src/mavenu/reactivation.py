@@ -1001,6 +1001,25 @@ def touch_history(conn: sqlite3.Connection, customer_id: int) -> list[dict]:
     return [dict(r) for r in rows]
 
 
+def customer_detail(conn: sqlite3.Connection, public_id: str) -> Optional[dict]:
+    """Read the customer and supporting lists at a single database snapshot."""
+    conn.execute("SAVEPOINT reactivation_customer_read")
+    try:
+        customer = get_customer_by_public_id(conn, public_id)
+        if customer is not None:
+            cid = customer["id"]
+            customer["jobs"] = customer_jobs(conn, cid)
+            customer["touches"] = touch_history(conn, cid)
+            customer["events"] = customer_events(conn, cid)
+        conn.execute("RELEASE SAVEPOINT reactivation_customer_read")
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT reactivation_customer_read")
+            conn.execute("RELEASE SAVEPOINT reactivation_customer_read")
+        raise
+    return customer
+
+
 def customer_events(conn: sqlite3.Connection, customer_id: int,
                     limit: int = 200) -> list[dict]:
     rows = conn.execute(
