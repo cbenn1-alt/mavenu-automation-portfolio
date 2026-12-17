@@ -85,3 +85,17 @@ cost from the verified schedule before recording the baseline gap. Non-finite
 or inconsistent values fail before a run or audit is written. The policy and
 baseline use the same finite non-negative lateness weight. Synthetic alternative
 policy tests cover invalid cost, travel, and lateness totals.
+
+### Fixture and solver inputs
+
+API tests reject non-integer fixture counts or passes, out-of-range fixture
+counts, and non-finite or negative weights. Invalid requests write no fixtures,
+runs, or run completion events. Browser tests cover field errors and the
+original blank-field defaults.
+
+### Fixture batch persistence
+
+The complete seed shares one database write scope. A second-job insert or
+audit failure leaves prior fixtures and events untouched, including work in a
+caller-owned transaction. Synthetic fault-injection tests also verify retry
+and caller rollback. Rollback covers database records, not stdout logging.

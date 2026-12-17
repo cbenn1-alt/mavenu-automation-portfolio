@@ -733,3 +733,37 @@ def test_solver_run_and_audit_are_atomic(conn, nested):
     if nested:
         conn.rollback()
         assert list(conn.iterdump()) == original
+
+
+@pytest.mark.parametrize("caller_scope", [False, True])
+@pytest.mark.parametrize("fault_at", ["job", "event"])
+def test_seed_demo_rolls_back_full_batch_on_late_failure(conn, caller_scope, fault_at):
+    seed_demo(conn, seed=17, n_techs=1, n_jobs=1, actor="existing")
+    committed = list(conn.iterdump())
+    if caller_scope:
+        conn.execute("BEGIN")
+        seed_demo(conn, seed=18, n_techs=1, n_jobs=1, actor="caller")
+    entry = list(conn.iterdump())
+    if fault_at == "job":
+        table = "dispatch_jobs"
+        when = "(SELECT COUNT(*) FROM dispatch_jobs WHERE external_id LIKE 'job-19-%') = 1"
+    else:
+        table = "dispatch_events"
+        when = """NEW.event_type = 'job.created' AND NEW.actor = 'batch'
+                  AND (SELECT COUNT(*) FROM dispatch_events
+                       WHERE actor = 'batch' AND event_type = 'job.created') = 1"""
+    conn.execute(f"""
+        CREATE TEMP TRIGGER fail_seed_second BEFORE INSERT ON {table}
+        WHEN {when} BEGIN SELECT RAISE(ABORT, 'second seed job failed'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="second seed job failed"):
+        seed_demo(conn, seed=19, n_techs=2, n_jobs=3, actor="batch")
+    assert conn.in_transaction is caller_scope
+    assert list(conn.iterdump()) == entry
+    conn.execute("DROP TRIGGER fail_seed_second")
+    result = seed_demo(conn, seed=19, n_techs=2, n_jobs=3, actor="batch")
+    assert (result["techs_created"], result["jobs_created"]) == (2, 3)
+    if caller_scope:
+        assert conn.in_transaction
+        conn.rollback()
+        assert list(conn.iterdump()) == committed
