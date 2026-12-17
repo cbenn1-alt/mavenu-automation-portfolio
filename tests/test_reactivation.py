@@ -873,3 +873,50 @@ def test_winback_copy_without_completed_jobs_uses_generic_context(conn):
     body = rx.outbox(conn, status="queued")[0]["body"]
     assert "many months" in body and "last helped with home service" in body
     assert "roofing" not in body
+
+
+@pytest.mark.parametrize("invalid_score", [float("nan"), float("inf"), -0.01, 1.01, False, "0.5"])
+def test_job_based_scoring_rejects_invalid_adapter_values_before_write(conn, invalid_score):
+    from mavenu.rfm import DormancyScore
+
+    customer = make_customer(conn)
+    cid = customer["id"]
+    before = rx.customer_events(conn, cid)
+
+    class SyntheticScorer:
+        def score(self, features):
+            return DormancyScore(invalid_score, ("fixture",), "synthetic")
+
+    with pytest.raises(ValidationError, match="dormancy_score"):
+        rx.score_customers(conn, scorer=SyntheticScorer(), now=NOW)
+    assert rx.get_customer(conn, cid) == customer
+    assert rx.customer_events(conn, cid) == before
+
+
+def test_customer_score_and_audit_roll_back_together_and_preserve_caller(conn, monkeypatch):
+    import sqlite3
+
+    customer = make_customer(conn)
+    cid = customer["id"]
+    before = rx.customer_events(conn, cid)
+
+    def unavailable(*args, **kwargs):
+        raise sqlite3.OperationalError("synthetic score audit unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rx, "_insert_event", unavailable)
+        with pytest.raises(sqlite3.OperationalError, match="score audit unavailable"):
+            rx.score_customers(conn, now=NOW)
+    assert rx.get_customer(conn, cid) == customer
+    assert rx.customer_events(conn, cid) == before
+    assert not conn.in_transaction
+
+    conn.execute("BEGIN")
+    assert rx.score_customers(conn, now=NOW)[0]["segment"] == "churned"
+    assert conn.in_transaction
+    conn.rollback()
+    assert rx.get_customer(conn, cid) == customer
+    assert rx.customer_events(conn, cid) == before
+
+    assert rx.score_customers(conn, now=NOW)[0]["segment"] == "churned"
+    assert [row["event_type"] for row in rx.customer_events(conn, cid)].count("customer.scored") == 1

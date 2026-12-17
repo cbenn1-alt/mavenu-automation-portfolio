@@ -155,3 +155,8 @@ A synthetic win-back preview uses the latest job completed at or before the
 run's reference time, comparing UTC instants rather than timestamp spelling.
 Future-dated rows do not supply service or recency text. With no completed
 job, the generic template values are used.
+
+Scoring reads the customer's synthetic job history and persists the resulting
+segment and audit together per customer. Scores must be numeric and between
+0 and 1, inclusive. A failed score or audit leaves that customer unchanged;
+caller transactions are not committed. This does not imply whole-run rollback.
