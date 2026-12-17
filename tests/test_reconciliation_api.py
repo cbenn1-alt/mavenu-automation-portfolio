@@ -569,3 +569,23 @@ def test_browser_empty_queue_does_not_ask_operator_to_repeat_successful_match(ap
     assert b"No exceptions match the open filter." in api(app, "GET", headers["Location"], query="state=open")[2]
     assert reconcile.reconciliation_summary(conn)["matched_payments_cents"] == 1234
     assert list(conn.iterdump()) == before
+
+
+def test_browser_payment_reimport_explains_conflict_without_echoing_values(app, conn):
+    from urllib.parse import urlencode
+
+    header = "payment_id,invoice_ref,customer,amount,paid_date,note\n"
+
+    def upload(row):
+        return wsgi_call(app, "POST", "/project_q05/upload",
+                         body=urlencode({"kind": "payments", "csv": header + row}).encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    assert upload("PRIV-ID,I-1,Example,10.25,2026-10-01,\n")[0] == 303
+    status, _, page = upload("PRIV-ID,PRIV-REF,PRIV-NAME,15000.09,2026-10-03,PRIV-NOTE\n")
+    assert status == 200 and b"Data record 1 (excluding header)" in page
+    assert b"Payment ID already exists with different payment details; the original was kept." in page
+    assert b"repeated payment row(s)" not in page
+    assert not any(s in page for s in (b"PRIV-ID", b"PRIV-REF", b"PRIV-NAME", b"15000.09", b"PRIV-NOTE"))
+    summary = reconcile.reconciliation_summary(conn)
+    assert summary["total_paid_cents"] == 1025 and summary["payment_count"] == 1

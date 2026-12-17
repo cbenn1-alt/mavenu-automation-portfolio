@@ -2357,6 +2357,7 @@ system proposes, never posts.</p>
         if result["errors"]:
             reasons = {
                 "invoice_id": "Provide an invoice ID.",
+                "payment_conflict": "Payment ID already exists with different payment details; the original was kept.",
                 "payment_id": "Provide a payment ID.",
                 "customer": "Provide a customer.",
                 "amount": "Enter a nonnegative currency amount with at most two decimal places (for example, 10.25).",

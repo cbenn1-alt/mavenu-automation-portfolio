@@ -294,9 +294,10 @@ def ingest_payments(
 
     Within-batch repeats of a payment_id do NOT insert a second row: the
     repeat is skipped and an open ``duplicate_payment`` exception is raised
-    with a suggested next action. A payment_id already present from an
-    earlier batch is an idempotent skip (re-ingest produces zero duplicate
-    matches).
+    with a suggested next action. A stored ID with the same invoice
+    reference, customer, amount and date is an idempotent skip across
+    uploads. Changed core details reject that row without overwriting.
+    Notes do not define payment identity and never overwrite stored notes.
     """
     result, _ = ingest_payments_for_upload(conn, csv_text, actor=actor, now=now)
     return result
@@ -379,6 +380,16 @@ def _ingest_payments(conn, csv_text, actor, now, events):
         if errors:
             result["errors"].append({"row": lineno, **errors})
             continue
+        existing = conn.execute(
+            "SELECT COALESCE(invoice_ref, '') AS invoice_ref, customer, amount_cents, paid_date "
+            "FROM recon_payments WHERE payment_id = ?", (payment_id,),
+        ).fetchone()
+        if existing is not None and tuple(existing) != (invoice_ref, customer, amount_cents, paid.isoformat()):
+            result["errors"].append({
+                "row": lineno,
+                "payment_conflict": "Payment ID already exists with different payment details; the original was kept.",
+            })
+            continue
         if payment_id in seen_in_batch:
             # Same payment_id twice in one batch: probable double-payment /
             # double-entry. Skip the row, raise a visible exception.
@@ -388,10 +399,7 @@ def _ingest_payments(conn, csv_text, actor, now, events):
             duplicate_rows += 1
             continue
         seen_in_batch.add(payment_id)
-        existing = conn.execute(
-            "SELECT id FROM recon_payments WHERE payment_id = ?", (payment_id,)
-        ).fetchone()
-        if existing:
+        if existing is not None:
             result["skipped_idempotent"] += 1
             continue
         conn.execute(

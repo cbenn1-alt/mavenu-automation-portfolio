@@ -1142,3 +1142,33 @@ def test_csv_accepts_exactly_one_file_bom_without_changing_cells(conn, ingest, h
     assert result["inserted"] == 1 and result["errors"] == []
     assert tuple(conn.execute(f"SELECT {key}, amount_cents FROM {table}").fetchone()) == (
         data.split(",")[0], 1025)
+
+
+@pytest.mark.parametrize("changes", [
+    {"amount": "60.01"}, {"paid_date": "2026-10-16"},
+    {"invoice_ref": "I-2"}, {"customer": "Different customer"},
+])
+@pytest.mark.parametrize("same_upload", [False, True])
+def test_payment_reimport_flags_changed_core_fields_without_overwriting(conn, changes, same_upload):
+    columns = ("payment_id", "invoice_ref", "customer", "amount", "paid_date", "note")
+    payment = dict(zip(columns, ("P-1", "I-1", "Example", "60.00", "2026-10-15", "First note")))
+    header = ",".join(columns) + "\n"
+
+    def row(**overrides):
+        return ",".join((payment | overrides)[name] for name in columns) + "\n"
+
+    if not same_upload:
+        assert ingest_payments(conn, header + row(), now=NOW)["inserted"] == 1
+    result = ingest_payments(
+        conn, header + (row() if same_upload else "") + row(**changes) + row(payment_id="P-2"), now=NOW,
+    )
+    assert result["inserted"] == (2 if same_upload else 1)
+    assert result["skipped_idempotent"] == 0
+    assert result["errors"] == [{"row": 2 if same_upload else 1, "payment_conflict":
+        "Payment ID already exists with different payment details; the original was kept."}]
+    saved = conn.execute("SELECT invoice_ref, customer, amount_cents, paid_date, note "
+                         "FROM recon_payments WHERE payment_id='P-1'").fetchone()
+    assert tuple(saved) == ("I-1", "Example", 6000, "2026-10-15", "First note")
+    assert not conn.execute("SELECT 1 FROM recon_exceptions").fetchone()
+    replay = ingest_payments(conn, header + row(amount="60", note="New note"), now=NOW)
+    assert replay["inserted"] == 0 and replay["skipped_idempotent"] == 1 and not replay["errors"]
