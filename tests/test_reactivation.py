@@ -870,9 +870,11 @@ def test_winback_copy_without_completed_jobs_uses_generic_context(conn):
     add_job(conn, cid, "2027-01-01T00:00:00Z", 45000, service="roofing", ref="FUTURE")
     rx.score_customers(conn, now=NOW)
     assert len(rx.run_winback(conn, now=NOW)["queued"]) == 1
-    body = rx.outbox(conn, status="queued")[0]["body"]
-    assert "many months" in body and "last helped with home service" in body
-    assert "roofing" not in body
+    touch = rx.outbox(conn, status="queued")[0]
+    assert touch["subject"] == "Home service help, if you need it"
+    assert "planning a home-service visit" in touch["body"]
+    assert "last helped" not in touch["body"] and "roofing" not in touch["body"]
+    assert rx.DEMO_FOOTER in touch["body"]
 
 
 @pytest.mark.parametrize("invalid_score", [float("nan"), float("inf"), -0.01, 1.01, False, "0.5"])
