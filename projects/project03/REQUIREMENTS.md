@@ -53,3 +53,6 @@ Ingest business documents (invoices, receipts, contracts), extract their key fie
 
 The browser keeps the submitted correction in a same-field retry form when
 value validation rejects it. A locked or missing field does not offer a retry.
+
+Detail views read fields and audit history in one snapshot. The operator
+browser also reads correction eligibility from the same snapshot.

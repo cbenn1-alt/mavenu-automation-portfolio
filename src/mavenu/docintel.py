@@ -631,6 +631,21 @@ def get_document(conn: sqlite3.Connection, doc_id: str) -> dict:
     }
 
 
+def document_detail(
+    conn: sqlite3.Connection, doc_id: str, *, include_flags: bool = False,
+) -> tuple[dict, list[dict], set[str]]:
+    """Read document, fields, history and optional correction flags together."""
+    with _report_snapshot(conn):
+        doc = get_document(conn, doc_id)
+        history = doc_history(conn, doc_id)
+        flagged = {
+            e["field_name"]
+            for e in list_exceptions(conn, state="open", kind="validation_failed")
+            if e["ref_public_id"] == doc_id and e["field_name"]
+        } if include_flags else set()
+    return doc, history, flagged
+
+
 def list_documents(
     conn: sqlite3.Connection,
     *,

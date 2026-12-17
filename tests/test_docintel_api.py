@@ -1,6 +1,8 @@
 """Project P03 — API + page tests (WSGI, stdlib only). All data synthetic."""
 import json
 
+import pytest
+
 from tests.conftest import wsgi_call
 from tests.test_docintel import DOCS_JSON, EXPECTED, NOW
 from tests.test_reconciliation_api import wsgi_call_qs
@@ -318,3 +320,55 @@ def test_field_correction_form_preserves_invalid_date_only_for_retryable_validat
     document = json.loads(payload)["document"]
     assert document["state"] == "accepted"
     assert next(f for f in document["fields"] if f["field_name"] == "due_date")["value_text"] == "2026-10-17"
+
+
+@pytest.mark.parametrize("browser", [False, True])
+def test_document_detail_pins_review_fields_history_and_flags(app, conn, monkeypatch, browser):
+    from mavenu import docintel as service
+
+    load(app)
+    doc_id = "DOC-RCP-002"
+    path = ("/project03/documents/" if browser else "/api/docintel/documents/") + doc_id
+    original = service.doc_history
+    committed = False
+
+    def history_after_review(reader, requested_id):
+        nonlocal committed
+        if not committed:
+            committed = True
+            service.review_field(conn, doc_id, "payment_method", "correct", actor="wal-reviewer",
+                                 corrected_value="card", now=NOW)
+        return original(reader, requested_id)
+
+    monkeypatch.setattr(service, "doc_history", history_after_review)
+    status, _, before = wsgi_call(app, "GET", path)
+    assert status == 200 and committed
+    status, _, after = wsgi_call(app, "GET", path)
+    assert status == 200
+    if browser:
+        assert b"flagged invalid" in before and b"flagged invalid" not in after
+        assert b"<td>crypto</td>" in before and b"<td>card</td>" in after
+        assert b"wal-reviewer" not in before and b"wal-reviewer" in after
+    else:
+        for body, state, value, has_review in (
+            (before, "needs_review", "crypto", False), (after, "accepted", "card", True),
+        ):
+            detail = json.loads(body)
+            assert detail["document"]["state"] == state
+            field = next(f for f in detail["document"]["fields"] if f["field_name"] == "payment_method")
+            assert field["value_text"] == value
+            assert any(event["actor"] == "wal-reviewer" for event in detail["history"]) is has_review
+
+
+def test_document_detail_keeps_caller_owned_review_uncommitted(app, conn):
+    from mavenu import docintel as service
+
+    load(app)
+    conn.execute("BEGIN")
+    service.review_field(conn, "DOC-RCP-002", "payment_method", "correct",
+                         actor="caller", corrected_value="card", now=NOW)
+    doc, history, flags = service.document_detail(conn, "DOC-RCP-002", include_flags=True)
+    assert doc["state"] == "accepted" and not flags and history[-1]["actor"] == "caller"
+    assert conn.in_transaction
+    conn.rollback()
+    assert service.get_document(conn, "DOC-RCP-002")["state"] == "needs_review"
