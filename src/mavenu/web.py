@@ -441,7 +441,7 @@ class App:
         if method == "GET" and path == "/project_q04":
             return self.q04_page()
         if method == "GET" and path == "/project_q04/handoffs":
-            return self.q04_handoffs()
+            return self.q04_handoffs(environ)
         if method == "GET" and path == "/project_q04/bookings":
             return self.q04_bookings()
         if method == "POST" and path == "/api/booking-agent/conversations":
@@ -453,7 +453,7 @@ class App:
         if mbag and method == "GET":
             return self.api_ba_get(mbag.group(1))
         if method == "GET" and path == "/api/booking-agent/handoffs":
-            return self.api_ba_handoffs()
+            return self.api_ba_handoffs(environ)
         mbah = re.fullmatch(r"/api/booking-agent/handoffs/([0-9]+)", path or "")
         if mbah and method == "POST":
             return self.api_ba_handoff_status(mbah.group(1), environ)
@@ -2062,10 +2062,14 @@ startConv();
 </script>"""
         return _html(200, "Q04 — Conversational Booking Agent", body)
 
-    def q04_handoffs(self):
+    def q04_handoffs(self, environ):
+        try:
+            selected = self._q04_handoff_filter(environ)
+        except ValueError as exc:
+            return _html(422, "Invalid handoff status", "<p>" + html.escape(str(exc)) + "</p>")
         conn = self._conn()
         try:
-            queue = ba_service.handoff_queue(conn)
+            queue = ba_service.handoff_queue(conn, status=selected)
         finally:
             conn.close()
         rows = "".join(
@@ -2075,9 +2079,15 @@ startConv();
             f"<td>{h['reason']}</td><td>{h['status']}</td>"
             f"<td>{h['created_at']}</td></tr>"
             for h in queue
-        ) or "<tr><td colspan='5'>No open handoffs. Synthetic demo data only.</td></tr>"
+        ) or f"<tr><td colspan='5'>No {selected} handoffs. Synthetic demo data only.</td></tr>"
+        filters = " · ".join(
+            f'<a href="/project_q04/handoffs?status={name}">{name.capitalize()}</a>'
+            if name != selected else f"<strong>{name.capitalize()}</strong>"
+            for name in ("open", "claimed", "resolved")
+        )
         body = f"""
 <div class="card"><h2>Q04 — Human handoff queue</h2>
+<p>Show: {filters}</p>
 <p>Escalation packages: masked transcript + extracted slots + reason.
 Claim or resolve via <code>POST /api/booking-agent/handoffs/&lt;id&gt;</code>
 with <code>{{"status": "claimed"|"resolved"}}</code>.</p>
@@ -2150,10 +2160,22 @@ the agent cannot write a booking on its own.</p>
             conn.close()
         return _json(200, convo)
 
-    def api_ba_handoffs(self):
+    @staticmethod
+    def _q04_handoff_filter(environ):
+        query = dict(parse_qsl(environ.get("QUERY_STRING", ""), keep_blank_values=True))
+        status = query.get("status", "open")
+        if status not in ("open", "claimed", "resolved"):
+            raise ValueError("Handoff status must be open, claimed, or resolved.")
+        return status
+
+    def api_ba_handoffs(self, environ):
+        try:
+            selected = self._q04_handoff_filter(environ)
+        except ValueError as exc:
+            return _json(422, _error_envelope("validation_failed", str(exc)))
         conn = self._conn()
         try:
-            return _json(200, {"handoffs": ba_service.handoff_queue(conn)})
+            return _json(200, {"handoffs": ba_service.handoff_queue(conn, status=selected)})
         finally:
             conn.close()
 
