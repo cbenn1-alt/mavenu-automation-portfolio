@@ -916,39 +916,57 @@ def flush_outbox(
 # Reports: segments, suppression audit, touch history
 # ---------------------------------------------------------------------------
 
-def segment_report(conn: sqlite3.Connection) -> dict:
-    """Per-segment customer counts, mean dormancy, and suppression tallies.
+def segment_report(conn: sqlite3.Connection, *, now: Optional[datetime] = None) -> dict:
+    """Per-segment totals and current suppression decisions from one snapshot."""
+    with _reactivation_read(conn):
+        return _segment_report(conn, _now_or(now))
 
-    Every total is a direct SQL aggregation over ``reactivation_customers``
-    so the report reconciles to source rows by construction (tested with
-    independent re-computation).
-    """
+
+def segment_detail(
+    conn: sqlite3.Connection, *, now: Optional[datetime] = None,
+) -> tuple[dict, dict]:
+    """Read the operator totals and visible customer rows at the same instant."""
+    moment = _now_or(now)
+    with _reactivation_read(conn):
+        report = _segment_report(conn, moment)
+        details = {
+            segment: [(row, is_suppressed(row, moment))
+                      for row in list_customers(conn, segment=segment)]
+            for segment in SEGMENTS
+        }
+        return report, details
+
+
+def _segment_report(conn: sqlite3.Connection, now: datetime) -> dict:
+    summary = {}
+    for row in conn.execute(
+        """SELECT segment, COUNT(*) AS n, AVG(dormancy_score) AS avg_score
+           FROM reactivation_customers GROUP BY segment"""
+    ):
+        summary[row["segment"]] = (row["n"], row["avg_score"])
+    flags = dict.fromkeys(SEGMENTS, 0)
+    for row in conn.execute(
+        """SELECT segment, do_not_contact, active_job, complaint_at
+           FROM reactivation_customers WHERE segment IS NOT NULL
+           AND (do_not_contact = 1 OR active_job = 1 OR complaint_at IS NOT NULL)"""
+    ):
+        segment = row["segment"]
+        if segment in flags and is_suppressed(dict(row), now):
+            flags[segment] += 1
     segments = []
     for segment in SEGMENTS:
-        row = conn.execute(
-            """
-            SELECT COUNT(*) AS n,
-                   AVG(dormancy_score) AS avg_score,
-                   SUM(CASE WHEN do_not_contact = 1 OR active_job = 1
-                            OR complaint_at IS NOT NULL THEN 1 ELSE 0 END)
-                       AS flagged
-            FROM reactivation_customers WHERE segment = ?
-            """,
-            (segment,),
-        ).fetchone()
+        count, average = summary.get(segment, (0, None))
         segments.append(
             {
                 "segment": segment,
-                "customers": row["n"],
-                "avg_dormancy": round(row["avg_score"], 3) if row["avg_score"] is not None else None,
-                "suppression_flags": row["flagged"] or 0,
+                "customers": count,
+                "avg_dormancy": round(average, 3) if average is not None else None,
+                "suppression_flags": flags[segment],
                 "plan_steps": len(SEQUENCE_PLANS.get(segment) or []),
             }
         )
-    unscored = conn.execute(
-        "SELECT COUNT(*) AS n FROM reactivation_customers WHERE segment IS NULL"
-    ).fetchone()["n"]
-    total = conn.execute("SELECT COUNT(*) AS n FROM reactivation_customers").fetchone()["n"]
+    unscored = summary.get(None, (0, None))[0]
+    total = sum(count for count, _ in summary.values())
     queued = conn.execute(
         "SELECT COUNT(*) AS n FROM reactivation_outbox WHERE status = 'queued'"
     ).fetchone()["n"]

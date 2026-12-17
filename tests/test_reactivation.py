@@ -811,3 +811,43 @@ def test_suppression_audit_keeps_decision_and_events_on_one_snapshot(conn, setti
     assert after["suppressed_count"] == 0
     assert len(after["events"]) == len(before["events"]) + 1
     assert after["events"][0]["event_type"] == "customer.suppression_set"
+
+
+def test_segment_view_and_totals_use_the_current_complaint_window(conn):
+    rows = [make_customer(conn, name=f"Suppression fixture {i}") for i in range(4)]
+    for row, days in zip(rows, (180, 181, -1, 181)):
+        rx.record_complaint(conn, row["id"], now=NOW - timedelta(days=days))
+    rx.set_suppression(conn, rows[3]["id"], active_job=True, now=NOW)
+    rx.score_customers(conn, now=NOW)
+    report, details = rx.segment_detail(conn, now=NOW)
+    decisions = {row["id"]: suppressed for segment in details.values() for row, suppressed in segment}
+    assert [decisions[row["id"]] for row in rows] == [True, False, False, True]
+    assert sum(row["suppression_flags"] for row in report["segments"]) == 2
+    assert report == rx.segment_report(conn, now=NOW)
+
+
+def test_segment_view_keeps_summary_and_rows_on_one_snapshot(conn, settings, monkeypatch):
+    from mavenu.db import get_connection
+
+    make_customer(conn)
+    rx.score_customers(conn, now=NOW)
+    before = rx.segment_detail(conn, now=NOW)
+    original = rx.list_customers
+    wrote = []
+
+    def interleave(reader, **options):
+        if not wrote:
+            writer = get_connection(settings.db_path)
+            try:
+                wrote.append(make_customer(writer, name="Interleaved fixture")["id"])
+                rx.score_customers(writer, now=NOW)
+            finally:
+                writer.close()
+        return original(reader, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rx, "list_customers", interleave)
+        assert rx.segment_detail(conn, now=NOW) == before
+    assert wrote and not conn.in_transaction
+    after, rows = rx.segment_detail(conn, now=NOW)
+    assert after["total_customers"] == sum(map(len, rows.values())) == 2

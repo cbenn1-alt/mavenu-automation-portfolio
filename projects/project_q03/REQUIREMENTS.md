@@ -145,3 +145,8 @@ fields remain unchanged. The standard adapter still sends nothing.
 The suppression audit reads customer controls, outbox statuses and recent
 events together. Queued rows can await a suppression check at flush, and
 historical attempts are preserved rather than retroactively erased.
+
+Segment suppression totals and visible rows use the same effective controls
+as the scheduler at one reference time. Complaints outside the configured
+window are not counted as a current block; independent controls still apply.
+Browser segment rows and metrics share a single database snapshot.
