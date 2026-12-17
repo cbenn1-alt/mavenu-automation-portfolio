@@ -739,16 +739,27 @@ def dashboard_stats(conn: sqlite3.Connection, *, now: Optional[datetime] = None)
       still count toward attempted_calls
     All totals are read from one SQLite snapshot and reconcile with source rows.
     """
+    with _dashboard_snapshot(conn):
+        return _dashboard_stats(conn)
+
+
+def dashboard_sections(conn: sqlite3.Connection, *, now: Optional[datetime] = None) -> tuple[dict, dict]:
+    """Read operator metrics and ingestion health from the same snapshot."""
+    with _dashboard_snapshot(conn):
+        return _dashboard_stats(conn), ingestion_lag_report(conn, now=now)
+
+
+@contextmanager
+def _dashboard_snapshot(conn: sqlite3.Connection):
     conn.execute("SAVEPOINT missed_call_dashboard")
     try:
-        stats = _dashboard_stats(conn)
+        yield
         conn.execute("RELEASE SAVEPOINT missed_call_dashboard")
     except BaseException:
         if conn.in_transaction:
             conn.execute("ROLLBACK TO SAVEPOINT missed_call_dashboard")
             conn.execute("RELEASE SAVEPOINT missed_call_dashboard")
         raise
-    return stats
 
 
 def _dashboard_stats(conn: sqlite3.Connection) -> dict:

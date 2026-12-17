@@ -88,7 +88,8 @@ call records** — no telephony integration.
   Such calls still contribute to attempted-call and lifecycle counts.
 - FR-7.2 Every total reconciles to source rows from one SQLite read snapshot.
   Tests independently recompute totals and verify coherent metrics across a
-  concurrent commit. A dashboard read never commits a caller transaction.
+  concurrent commit. The operator dashboard also reads ingestion health from
+  that same snapshot. A dashboard read never commits a caller transaction.
 
 ## Non-functional requirements
 

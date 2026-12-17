@@ -9886,8 +9886,7 @@ with an optional <code>Idempotency-Key</code> header. See
     def q01_dashboard(self):
         conn = self._conn()
         try:
-            s = mc_service.dashboard_stats(conn)
-            lag = mc_service.ingestion_lag_report(conn)
+            s, lag = mc_service.dashboard_sections(conn)
         finally:
             conn.close()
         cells = "".join(
