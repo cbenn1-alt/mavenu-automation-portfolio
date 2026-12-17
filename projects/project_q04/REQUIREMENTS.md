@@ -61,7 +61,8 @@ see EVIDENCE_MATRIX.md).
     This does not make a future external booking provider transactional.
 14. **Handoff queue**: escalation packages (reason + detail + masked
     transcript + masked slots) listed newest-first; claim/resolve
-    workflow for the human operator. Status changes preserve the caller's
+    workflow for the human operator. Browser and API queue views default to
+    open and can list claimed or resolved handoffs. Status changes preserve the caller's
     transaction boundary.
 15. **PII masking**: caller text and slot values masked before storage
     (phones, emails, minimized names); raw PII never persisted.

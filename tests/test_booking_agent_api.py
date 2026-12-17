@@ -264,3 +264,44 @@ const greeting = {public_id: "CONV-000001", agent_message: "Hello", state: "serv
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     subprocess.run([node, "-e", harness], input=script, text=True, check=True, timeout=10)
+
+
+def test_handoff_operator_can_find_same_case_after_claim_and_resolution(app):
+    def get_status(path, status):
+        return _get(lambda environ, start: app(
+            {**environ, "QUERY_STRING": "status=" + status}, start,
+        ), path)
+
+    def handoff():
+        pid = _start(app)["public_id"]
+        status, _, body = _post(app, f"/api/booking-agent/conversations/{pid}/turns",
+                                {"text": "gibberish xyz"})
+        assert status == 200 and json.loads(body)["handoff"]
+        return pid
+
+    first = handoff()
+    second = handoff()
+    api_path, page_path = "/api/booking-agent/handoffs", "/project_q04/handoffs"
+    status, _, body = _get(app, api_path)
+    assert status == 200 and set(json.loads(body)) == {"handoffs"}
+    initial = json.loads(body)["handoffs"]
+    assert [r["conversation_public_id"] for r in initial] == [second, first]
+    handoff_id = initial[1]["id"]
+
+    for next_status in ("claimed", "resolved"):
+        status, _, body = _post(app, f"{api_path}/{handoff_id}", {"status": next_status})
+        assert status == 200 and json.loads(body) == {"id": handoff_id, "status": next_status}
+        status, _, body = _get(app, api_path)
+        assert status == 200
+        assert [r["conversation_public_id"] for r in json.loads(body)["handoffs"]] == [second]
+        status, _, body = get_status(api_path, next_status)
+        assert status == 200 and [r["id"] for r in json.loads(body)["handoffs"]] == [handoff_id]
+        status, _, body = get_status(page_path, next_status)
+        assert status == 200 and first.encode() in body and second.encode() not in body
+
+    status, _, body = get_status(api_path, "claimed")
+    assert status == 200 and json.loads(body) == {"handoffs": []}
+    status, _, body = get_status(api_path, "pending")
+    assert status == 422 and json.loads(body)["error"]["code"] == "validation_failed"
+    status, _, body = get_status(page_path, "pending")
+    assert status == 422 and b"Invalid handoff status" in body
