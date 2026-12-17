@@ -124,3 +124,8 @@ operator to refresh before acting; the page does not retry or claim the action
 failed on the server. A confirmed matching response reports the save and asks
 for a refresh to update the status-filtered view. This does not change access
 control, add real provider actions, or provide revision-level concurrency.
+
+The chat page stops waiting after 15 seconds for the greeting or a turn,
+including the response body. A timed-out turn follows the same unconfirmed
+outcome path and is never automatically retried. Stopping the browser wait
+does not cancel or roll back server-side work.

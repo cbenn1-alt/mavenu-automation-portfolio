@@ -2002,10 +2002,19 @@ function addMsg(role, text) {
   document.getElementById("chat").appendChild(d);
   d.scrollIntoView();
 }
+async function chatRequest(url, options) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(url, {...options, signal: controller.signal});
+    return [response, await response.json()];
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 async function startConv() {
   try {
-    const r = await fetch("/api/booking-agent/conversations", {method: "POST"});
-    const j = await r.json();
+    const [r, j] = await chatRequest("/api/booking-agent/conversations", {method: "POST"});
     if (!r.ok || !validReply(j) || typeof j.public_id !== "string" || !j.public_id) {
       throw new Error("No verified greeting");
     }
@@ -2027,10 +2036,9 @@ async function sendTurn(ev) {
   updateChatControls();
   chatStatus.textContent = "Waiting for a reply…";
   try {
-    const r = await fetch("/api/booking-agent/conversations/" + convId + "/turns",
+    const [r, j] = await chatRequest("/api/booking-agent/conversations/" + convId + "/turns",
       {method: "POST", headers: {"Content-Type": "application/json"},
        body: JSON.stringify({text: text})});
-    const j = await r.json();
     if (r.status === 422 && j && j.error && typeof j.error.message === "string") {
       chatStatus.textContent = j.error.message;
       return false;

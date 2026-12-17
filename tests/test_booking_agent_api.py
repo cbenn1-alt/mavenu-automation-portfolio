@@ -218,7 +218,17 @@ const requests = [];
 const fetch = (url, options) => new Promise((resolve, reject) => {
   requests.push({url, options, resolve, reject});
 });
-const ctx = vm.createContext({document, fetch});
+const timers = new Map();
+const ctx = vm.createContext({
+  document, fetch, AbortController,
+  setTimeout(callback, delay) {
+    assert.equal(delay, 15000);
+    const token = Symbol();
+    timers.set(token, callback);
+    return token;
+  },
+  clearTimeout(token) { timers.delete(token); },
+});
 const response = (request, status, body) =>
   request.resolve({status, ok: status < 300, json: async () => body});
 const greeting = {public_id: "CONV-000001", agent_message: "Hello", state: "service", handoff: false};
@@ -253,7 +263,16 @@ const greeting = {public_id: "CONV-000001", agent_message: "Hello", state: "serv
 
   input.value = "58102";
   const last = submit();
-  requests[3].reject(new Error("controlled demo connection interruption"));
+  // Headers arrived, but the response body never finished. Fire the time
+  // budget deterministically while reading it, not before headers.
+  const signal = requests[3].options.signal;
+  requests[3].resolve({status: 200, ok: true, json: () => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => reject(new Error("demo wait elapsed")));
+  })});
+  await Promise.resolve();
+  assert.equal(timers.size, 1);
+  timers.values().next().value();
+  assert.equal(signal.aborted, true);
   await last;
   assert.equal(input.value, "58102");
   assert.equal(transcript.children.length, 3);
@@ -261,6 +280,7 @@ const greeting = {public_id: "CONV-000001", agent_message: "Hello", state: "serv
   assert.match(notice.textContent, /outcome is unknown/);
   await submit();
   assert.equal(requests.length, 4);
+  assert.equal(timers.size, 0);
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     subprocess.run([node, "-e", harness], input=script, text=True, check=True, timeout=10)
