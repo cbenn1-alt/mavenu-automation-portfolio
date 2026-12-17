@@ -9830,6 +9830,10 @@ with an optional <code>Idempotency-Key</code> header. See
     def q01_action_form(self, public_id: str, environ: dict):
         data = dict(parse_qsl(self._read_body(environ).decode("utf-8"), keep_blank_values=True))
         action = data.get("action", "")
+        if action not in ("claim", "outcome"):
+            return _html(400, "Action failed",
+                         '<p class="errors">Choose Claim or Outcome.</p>'
+                         f'<p><a href="/project_q01/calls/{html.escape(public_id)}">Back</a></p>')
         actor = data.get("actor", "agent") or "agent"
         conn = self._conn()
         try:

@@ -116,3 +116,7 @@ ingestion; the HTTP adapter retains its 200 replay marker. The existing TTL
 and CSV validation skips are unchanged. A failed cache write rolls back the
 intake, leaving caller-owned work unchanged. Process logs are not commit
 evidence. No live telephony is involved.
+
+Browser call forms require an explicit `claim` or `outcome` action. Missing,
+blank, or unsupported actions return 400 without changing the call or audit
+history. The JSON claim and outcome routes are unchanged.
