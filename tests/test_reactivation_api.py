@@ -233,3 +233,13 @@ def test_holdout_response_counts_its_own_assignments_during_replacement(app, set
     finally:
         reader.close()
     assert set(current["treated"] + current["control"]) == {first["id"], second["id"]}
+
+
+def test_attribution_api_reports_bad_timestamp_as_validation_error(app):
+    response = _get_qs(app, "/api/reactivation/attribution", {
+        "run_name": "fixture-time-window",
+        "window_start": "invalid",
+        "window_end": "2026-10-31T23:59:59Z",
+    })
+    assert response[0] == 422
+    assert b"window_start" in response[2]

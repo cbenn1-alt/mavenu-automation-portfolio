@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 from typing import Optional, Sequence
 
 from .db import utcnow_iso
+from .validation import ValidationError
 
 SYNTHETIC_LABEL = (
     "SYNTHETIC-DATA ILLUSTRATION: every customer, job, touch, and booking "
@@ -140,18 +141,34 @@ def holdout_groups(conn: sqlite3.Connection, run_name: str) -> dict[str, list[in
     return groups
 
 
-def _traced_booking(conn: sqlite3.Connection, customer_id: int,
-                    job_date: str) -> bool:
-    """True when a SENT touch for this customer predates the job date."""
-    row = conn.execute(
-        """
-        SELECT 1 FROM reactivation_outbox
-        WHERE customer_id = ? AND status = 'sent' AND sent_at <= ?
-        LIMIT 1
-        """,
-        (customer_id, job_date),
-    ).fetchone()
-    return row is not None
+def _utc_instant(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _report_bounds(start: str, end: str) -> tuple[datetime, datetime]:
+    values = []
+    errors = {}
+    for field, value in (("window_start", start), ("window_end", end)):
+        try:
+            values.append(_utc_instant(value))
+        except (TypeError, ValueError, OverflowError):
+            errors[field] = "Provide an ISO-8601 timestamp."
+    if errors:
+        raise ValidationError(errors)
+    left, right = values
+    if left > right:
+        raise ValidationError({"window_end": "Must not be before the window start."})
+    return left, right
+
+
+def _stored_instant(value: str) -> Optional[datetime]:
+    try:
+        return _utc_instant(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def attribution_report(
@@ -165,12 +182,13 @@ def attribution_report(
 
     ``window_start`` / ``window_end`` are ISO-8601 bounds (inclusive).
     Returns rates, the lift, a Wald 95% CI, and the synthetic-data label.
-    Every count is a direct SQL aggregation so the report reconciles to
-    source rows by construction (tested against hand-computed fixtures).
+    Counts reconcile to persisted source rows; date and touch comparisons
+    use UTC instants rather than timestamp spelling.
     """
+    left, right = _report_bounds(window_start, window_end)
     conn.execute("SAVEPOINT reactivation_attribution_read")
     try:
-        report = _attribution_report(conn, run_name, window_start, window_end)
+        report = _attribution_report(conn, run_name, window_start, window_end, left, right)
         conn.execute("RELEASE SAVEPOINT reactivation_attribution_read")
     except BaseException:
         if conn.in_transaction:
@@ -182,6 +200,7 @@ def attribution_report(
 
 def _attribution_report(
     conn: sqlite3.Connection, run_name: str, window_start: str, window_end: str,
+    left: datetime, right: datetime,
 ) -> dict:
     groups = holdout_groups(conn, run_name)
     treated_ids = groups["treated"]
@@ -190,38 +209,48 @@ def _attribution_report(
     treated_total = len(treated_ids)
     control_total = len(control_ids)
 
-    treated_returned = 0
-    attributed_bookings = 0
-    for cid in treated_ids:
-        jobs = conn.execute(
-            """
-            SELECT job_date FROM reactivation_jobs
-            WHERE customer_id = ?
-              AND job_date >= ? AND job_date <= ?
-              AND booking_source = 'reactivation'
-            ORDER BY job_date ASC
-            """,
-            (cid, window_start, window_end),
-        ).fetchall()
-        traced = [j for j in jobs if _traced_booking(conn, cid, j["job_date"])]
-        if traced:
-            treated_returned += 1
-            attributed_bookings += len(traced)
+    first_touch = {}
+    for row in conn.execute(
+        """
+        SELECT o.customer_id, o.sent_at
+        FROM reactivation_holdouts h
+        JOIN reactivation_outbox o ON o.customer_id = h.customer_id
+        WHERE h.run_name = ? AND h.group_name = 'treated'
+          AND o.status = 'sent' AND o.sent_at IS NOT NULL
+        """,
+        (run_name,),
+    ):
+        if (instant := _stored_instant(row["sent_at"])) is None:
+            continue
+        customer_id = row["customer_id"]
+        if customer_id not in first_touch or instant < first_touch[customer_id]:
+            first_touch[customer_id] = instant
 
-    control_returned = 0
-    if control_ids:
-        placeholders = ",".join("?" for _ in control_ids)
-        row = conn.execute(
-            f"""
-            SELECT COUNT(DISTINCT customer_id) AS n
-            FROM reactivation_jobs
-            WHERE customer_id IN ({placeholders})
-              AND job_date >= ? AND job_date <= ?
-              AND booking_source = 'organic'
-            """,
-            (*control_ids, window_start, window_end),
-        ).fetchone()
-        control_returned = row["n"] or 0
+    treated_customers = set()
+    control_customers = set()
+    attributed_bookings = 0
+    for row in conn.execute(
+        """
+        SELECT h.group_name, j.customer_id, j.job_date
+        FROM reactivation_holdouts h
+        JOIN reactivation_jobs j ON j.customer_id = h.customer_id
+        WHERE h.run_name = ?
+          AND ((h.group_name = 'control' AND j.booking_source = 'organic')
+               OR (h.group_name = 'treated' AND j.booking_source = 'reactivation'))
+        """,
+        (run_name,),
+    ):
+        if (instant := _stored_instant(row["job_date"])) is None or not left <= instant <= right:
+            continue
+        customer_id = row["customer_id"]
+        if row["group_name"] == "control":
+            control_customers.add(customer_id)
+        elif customer_id in first_touch and first_touch[customer_id] <= instant:
+            treated_customers.add(customer_id)
+            attributed_bookings += 1
+
+    treated_returned = len(treated_customers)
+    control_returned = len(control_customers)
 
     p_t = (treated_returned / treated_total) if treated_total else None
     p_c = (control_returned / control_total) if control_total else None
