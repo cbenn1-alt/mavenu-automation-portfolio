@@ -670,13 +670,21 @@ def get_conversation(conn: sqlite3.Connection, public_id: str) -> dict[str, Any]
         }
 
 
-def handoff_queue(conn: sqlite3.Connection, status: str = "open") -> list[dict[str, Any]]:
+def handoff_queue(conn: sqlite3.Connection, status: str = "open", *, include_status_audit: bool = False) -> list[dict[str, Any]]:
     """Escalation packages awaiting a human, newest first."""
+    audit_columns = ", e.from_status, e.to_status, e.created_at AS status_changed_at" if include_status_audit else ""
+    audit_join = """
+        LEFT JOIN booking_handoff_status_events e ON e.id = (
+            SELECT id FROM booking_handoff_status_events
+            WHERE handoff_id = h.id ORDER BY id DESC LIMIT 1
+        )
+    """ if include_status_audit else ""
     rows = conn.execute(
-        """
-        SELECT h.*, c.public_id AS conversation_public_id
+        f"""
+        SELECT h.*, c.public_id AS conversation_public_id{audit_columns}
         FROM booking_handoffs h
         JOIN booking_conversations c ON c.id = h.conversation_id
+        {audit_join}
         WHERE h.status = ?
         ORDER BY h.id DESC
         """,
@@ -694,6 +702,11 @@ def handoff_queue(conn: sqlite3.Connection, status: str = "open") -> list[dict[s
             "status": r["status"],
             "created_at": r["created_at"],
         })
+        if include_status_audit:
+            out[-1]["latest_status_move"] = (
+                {"from_status": r["from_status"], "to_status": r["to_status"], "at": r["status_changed_at"]}
+                if r["status_changed_at"] is not None else None
+            )
     return out
 
 

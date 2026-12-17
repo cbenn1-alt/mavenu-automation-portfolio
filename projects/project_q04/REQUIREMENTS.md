@@ -151,3 +151,7 @@ A changed handoff status records the handoff ID, prior and new status, and
 UTC time in the same transaction. Repeated same-state operations and stale
 requests add no event. The event does not claim a staff identity or retain
 contact details, and no prior transitions are invented for legacy rows.
+
+The browser handoff queue shows only the most recently recorded status
+change and its UTC time, or notes that no move was recorded. This is
+handoff metadata, not transcript or slot content; the JSON queue is unchanged.
