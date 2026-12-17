@@ -2500,7 +2500,7 @@ style="display:inline"><input type="hidden" name="to_state" value="{s}">
         finally:
             conn.close()
         bucket_rows = "".join(
-            f"<tr><td>{b}</td><td>{v['invoice_count']}</td>"
+            f"<tr><td>{'Over 90 days' if b == '90+' else b}</td><td>{v['invoice_count']}</td>"
             f"<td>{v['outstanding']}</td></tr>"
             for b, v in aging["buckets"].items()
         )

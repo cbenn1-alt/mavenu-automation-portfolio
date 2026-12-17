@@ -338,3 +338,27 @@ def test_browser_csv_upload_reports_bounded_safe_details_and_keeps_valid_row(app
         status, _, page = upload(header + ",PRIVATE HEADER,PRIVATE HEADER\n")
         assert status == 200 and b"Use each header name only once." in page
         assert b"PRIVATE HEADER" not in page
+
+
+def test_browser_aging_label_matches_exact_90_and_91_day_boundary(app, conn, monkeypatch):
+    from datetime import timedelta
+
+    monkeypatch.setattr(reconcile, "_now_or", lambda now: NOW if now is None else now)
+    csv = "invoice_id,customer,amount,issued_date,due_date\n"
+    for days, amount in ((90, "10.25"), (91, "20.75")):
+        due = NOW.date() - timedelta(days=days)
+        csv += f"I-{days},Example,{amount},{due},{due}\n"
+    assert reconcile.ingest_invoices(conn, csv, now=NOW)["inserted"] == 2
+
+    status, _, body = api(app, "GET", "/project_q05/reports")
+    assert status == 200
+    assert b"<td>61-90</td><td>1</td><td>10.25</td>" in body
+    assert b"<td>Over 90 days</td><td>1</td><td>20.75</td>" in body
+    assert b"<td>90+</td>" not in body
+
+    status, _, payload = api(app, "GET", "/api/reconciliation/aging")
+    assert status == 200
+    aging = json.loads(payload)["aging"]
+    assert aging["61-90"]["outstanding_cents"] == 1025
+    assert aging["90+"]["outstanding_cents"] == 2075
+    assert "Over 90 days" not in aging
