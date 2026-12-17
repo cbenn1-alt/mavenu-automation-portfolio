@@ -85,3 +85,8 @@ SLA queue indicators apply only to open or breached items strictly past their
 due time. Resolving a queue item clears the indicator, not its recorded
 escalation history. Generated SLA timestamps use UTC at whole-second precision;
 an injected naive clock is interpreted as UTC.
+
+Review natural keys are nonblank strings with surrounding whitespace removed.
+Optional ratings may be null or blank; supplied ratings must be integers from
+1 to 5. Textual integers are supported for CSV imports. Fractional and
+non-finite numbers and booleans are not ratings.
