@@ -581,6 +581,10 @@ def claim_call(
     return get_call(conn, public_id)
 
 
+class CallbackStateChanged(InvalidTransition):
+    """A browser callback form no longer reflects the call's state."""
+
+
 def log_outcome(
     conn: sqlite3.Connection,
     public_id: str,
@@ -588,6 +592,7 @@ def log_outcome(
     actor: str,
     *,
     now: Optional[datetime] = None,
+    expected_state: Optional[str] = None,
 ) -> dict:
     """Record a callback outcome. Enforces the call workflow:
 
@@ -595,18 +600,23 @@ def log_outcome(
     attempted -> lost, connected -> lost, pending -> lost (admin close)
     booked / lost are terminal.
     """
-    call = get_call(conn, public_id)
-    if call is None:
-        raise KeyError(f"No missed call {public_id!r}.")
-    CALL_WORKFLOW.check(call["state"], to_state)
-    now_iso = _now_or(now).isoformat()
-    stamp_updates: dict[str, Any] = {"state": to_state, "updated_at": now_iso}
-    if to_state == "attempted" and call["attempted_at"] is None:
-        stamp_updates["attempted_at"] = now_iso
-    if to_state in ("booked", "lost"):
-        stamp_updates["outcome_at"] = now_iso
-    sets = ", ".join(f"{k} = ?" for k in stamp_updates)
+    # Preserve the existing observed-state guard for legacy service callers.
+    call = get_call(conn, public_id) if expected_state is None else None
     with _missed_call_write(conn):
+        if expected_state is not None:
+            call = get_call(conn, public_id)
+        if call is None:
+            raise KeyError(f"No missed call {public_id!r}.")
+        if expected_state is not None and call["state"] != expected_state:
+            raise CallbackStateChanged("The call state changed. Refresh before recording an outcome.")
+        CALL_WORKFLOW.check(call["state"], to_state)
+        now_iso = _now_or(now).isoformat()
+        stamp_updates: dict[str, Any] = {"state": to_state, "updated_at": now_iso}
+        if to_state == "attempted" and call["attempted_at"] is None:
+            stamp_updates["attempted_at"] = now_iso
+        if to_state in ("booked", "lost"):
+            stamp_updates["outcome_at"] = now_iso
+        sets = ", ".join(f"{k} = ?" for k in stamp_updates)
         updated = conn.execute(
             f"UPDATE missed_calls SET {sets} WHERE id = ? AND state = ?",
             (*stamp_updates.values(), call["id"], call["state"]),
