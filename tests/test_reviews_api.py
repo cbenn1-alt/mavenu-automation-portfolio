@@ -289,3 +289,43 @@ def test_review_filters_keep_older_matches_beyond_unfiltered_limit(app):
                for t in matching[0]["tags"])
     _, _, page = wsgi_call_qs(app, "GET", "/project_q08/reviews", query="sentiment=negative")
     assert b"sentiment:negative" in page and b"sentiment:positive" not in page
+
+
+def test_api_review_partial_success_rejects_bad_ratings_and_nontext_keys(app, conn):
+    assert _post(app, "/api/reviews/ingest", {"events": [EVENTS[0]]})[0] == 200
+    events = [
+        {**EVENTS[0], "stars": 1.5},
+        {**EVENTS[0], "external_id": "bool", "stars": True},
+        {**EVENTS[0], "external_id": "overflow", "stars": float("inf")},
+        {**EVENTS[0], "external_id": {"key": "nested"}},
+        {**EVENTS[0], "source": 21},
+        {**EVENTS[1], "source": " api-test ", "external_id": " a2 ", "stars": None},
+    ]
+    status, _, body = _post(app, "/api/reviews/ingest", {"events": events})
+    assert status == 200
+    report = json.loads(body)
+    assert (report["ingested"], report["skipped"], report["duplicates"]) == (1, 5, 0)
+    assert [row["index"] for row in report["errors"]] == list(range(5))
+    assert [tuple(row) for row in conn.execute("SELECT source, external_id, stars FROM reviews ORDER BY id")] == [
+        ("api-test", "a1", 1), ("api-test", "a2", None),
+    ]
+
+
+def test_browser_csv_review_ratings_keep_valid_neighbors_and_prior_rating(app, conn):
+    from urllib.parse import urlencode
+
+    def upload(rows):
+        csv = "external_id,stars,body,reviewed_at\n" + "".join(
+            f"{key},{stars},Synthetic review,2026-10-23T10:00:00Z\n" for key, stars in rows
+        )
+        return wsgi_call(app, "POST", "/project_q08/ingest", body=urlencode({"csv": csv}).encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    assert upload([("existing", "2")])[0] == 200
+    status, _, page = upload([("new-first", " 4 "), ("existing", "2.9"), ("new-last", "")])
+    assert status == 200
+    assert b"Ingested 2, duplicates 0, skipped 1." in page
+    assert b"Line 3: stars:" in page
+    assert [tuple(row) for row in conn.execute("SELECT external_id, stars FROM reviews ORDER BY id")] == [
+        ("existing", 2), ("new-first", 4), ("new-last", None),
+    ]

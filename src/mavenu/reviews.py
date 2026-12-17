@@ -170,10 +170,12 @@ def normalize_event(raw: Mapping[str, Any]) -> dict:
     if not isinstance(raw, Mapping):
         raise ValidationError({"event": "Event must be an object."})
 
-    source = str(raw.get("source") or "").strip()
+    source_value = raw.get("source")
+    source = source_value.strip() if isinstance(source_value, str) else ""
     if not source:
         errors["source"] = "Source is required."
-    external_id = str(raw.get("external_id") or "").strip()
+    external_id_value = raw.get("external_id")
+    external_id = external_id_value.strip() if isinstance(external_id_value, str) else ""
     if not external_id:
         errors["external_id"] = "External ID is required."
 
@@ -191,8 +193,12 @@ def normalize_event(raw: Mapping[str, Any]) -> dict:
 
     stars = raw.get("stars")
     stars_int: Optional[int] = None
-    if stars is not None and stars != "":
+    if isinstance(stars, str):
+        stars = stars.strip() or None
+    if stars is not None:
         try:
+            if type(stars) is not int and not isinstance(stars, str):
+                raise ValueError("noninteger rating")
             stars_int = int(stars)
         except (TypeError, ValueError):
             errors["stars"] = "Must be an integer 1..5."

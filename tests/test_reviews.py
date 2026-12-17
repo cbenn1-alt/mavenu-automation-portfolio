@@ -806,3 +806,18 @@ def test_sla_queue_uses_utc_and_excludes_resolved_after_strict_due_time(conn, cl
     assert row["status"] == "resolved"
     assert row["overdue"] == sla_status(conn, now=past)["overdue"] == 0
     assert sla_status(conn, now=past)["escalations"] == 1
+
+
+@pytest.mark.parametrize("stars", [True, False, 1.5, 4.0, float("inf"), float("-inf"), float("nan")])
+def test_review_validation_rejects_noninteger_ratings(stars):
+    with pytest.raises(ValidationError) as exc:
+        normalize_event(_event("rating", stars=stars))
+    assert set(exc.value.field_errors) == {"stars"}
+
+
+@pytest.mark.parametrize("stars,expected", [(None, None), (" ", None), (" 4 ", 4), (5, 5)])
+def test_review_validation_preserves_optional_textual_and_integer_ratings(stars, expected):
+    raw = _event(" rating ", stars=stars)
+    raw["source"] = " test "
+    normalized = normalize_event(raw)
+    assert (normalized["source"], normalized["external_id"], normalized["stars"]) == ("test", "rating", expected)
