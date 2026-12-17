@@ -435,3 +435,20 @@ def test_q01_browser_malformed_csv_reports_line_without_importing_prefix(app, se
         assert conn.execute("SELECT COUNT(*) FROM missed_calls").fetchone()[0] == 0
     finally:
         conn.close()
+
+
+def test_call_detail_renders_history_only_in_timeline_and_choices_only_in_form(app):
+    status, _, _ = json_call(app, "POST", "/api/missed-calls",
+                             {"timestamp": "2026-10-23T10:00:00", "caller_id": "7015550142"})
+    assert status == 201
+    status, _, before = json_call(app, "GET", "/api/missed-calls/MC-000001")
+    assert status == 200
+    status, _, page = wsgi_call(app, "GET", "/project_q01/calls/MC-000001")
+    assert status == 200
+    assert b"<td>caller_id_masked</td>" in page
+    assert b"<td>events</td>" not in page
+    assert b"<td>allowed_transitions</td>" not in page
+    assert page.count(b"call.scored") == 1
+    assert b'<option value="attempted">attempted</option>' in page
+    assert b'<option value="lost">lost</option>' in page
+    assert json_call(app, "GET", "/api/missed-calls/MC-000001")[2] == before

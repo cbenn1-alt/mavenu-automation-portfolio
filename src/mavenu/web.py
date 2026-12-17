@@ -9838,7 +9838,7 @@ with an optional <code>Idempotency-Key</code> header. See
         )
         rows = "".join(
             f"<tr><td>{k}</td><td>{'' if v is None else v}</td></tr>"
-            for k, v in call.items() if k != "id"
+            for k, v in call.items() if k not in {"id", "events", "allowed_transitions"}
         )
         timeline = "".join(
             f"<li><code>{e['created_at']}</code> <strong>{e['event_type']}</strong> "
