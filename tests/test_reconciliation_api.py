@@ -2,6 +2,8 @@
 import io
 import json
 
+import pytest
+
 from mavenu import reconcile
 from tests.conftest import wsgi_call
 from tests.test_reconciliation import EXPECTED, INVOICES_CSV, NOW, PAYMENTS_CSV
@@ -230,5 +232,51 @@ def test_reports_page_pins_all_totals_across_a_matching_commit(app, conn, settin
         assert b"<strong>0.00</strong>" in after
         assert b"<td>current</td><td>0</td><td>0.00</td>" in after
         assert b"<td>0-7 days</td><td>1</td>" in after
+    finally:
+        writer.close()
+
+
+@pytest.mark.parametrize("browser", [False, True])
+def test_exception_detail_keeps_state_and_history_together(app, settings, monkeypatch, browser):
+    from mavenu.db import get_connection
+
+    load(app)
+    _, _, body = api(app, "GET", "/api/reconciliation/exceptions", query="kind=unmatched_invoice")
+    exc_id = json.loads(body)["exceptions"][0]["id"]
+    writer = get_connection(settings.db_path)
+    original = reconcile.exception_history
+    committed = False
+
+    def history_after_transition(reader, requested_id):
+        nonlocal committed
+        if not committed:
+            assert requested_id == exc_id
+            committed = True
+            reconcile.transition_exception(writer, exc_id, "investigating",
+                                           actor="second-operator")
+        return original(reader, requested_id)
+
+    monkeypatch.setattr(reconcile, "exception_history", history_after_transition)
+    prefix = "/project_q05/exceptions" if browser else "/api/reconciliation/exceptions"
+    try:
+        status, _, before = api(app, "GET", f"{prefix}/{exc_id}")
+        assert status == 200 and committed
+        status, _, after = api(app, "GET", f"{prefix}/{exc_id}")
+        assert status == 200
+        assert api(app, "GET", f"{prefix}/424242")[0] == 404
+        if browser:
+            assert b'class="state">open</span>' in before
+            assert b'name="to_state" value="investigating"' in before
+            assert b"second-operator" not in before
+            assert b'class="state">investigating</span>' in after
+            assert b'name="to_state" value="resolved"' in after
+            assert b"<td>open</td><td>investigating</td><td>second-operator</td>" in after
+        else:
+            first, second = json.loads(before), json.loads(after)
+            assert set(first) == set(second) == {"exception", "history"}
+            assert first["exception"]["state"] == first["history"][-1]["to_state"] == "open"
+            assert len(first["history"]) == 1
+            assert second["exception"]["state"] == second["history"][-1]["to_state"] == "investigating"
+            assert second["history"][-1]["actor"] == "second-operator"
     finally:
         writer.close()
