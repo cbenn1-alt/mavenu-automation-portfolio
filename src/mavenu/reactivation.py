@@ -39,6 +39,7 @@ from .validation import ValidationError
 
 SERVICE_TYPES = ("hvac", "plumbing", "electrical", "roofing", "landscaping")
 BOOKING_SOURCES = ("organic", "reactivation")
+MAX_JOB_AMOUNT_CENTS = (1 << 63) - 1
 
 SEGMENTS = ("active", "cooling", "dormant", "churned")
 
@@ -366,11 +367,19 @@ def add_job(
     if service_type not in SERVICE_TYPES:
         errors["service_type"] = f"Must be one of: {', '.join(SERVICE_TYPES)}."
     try:
-        amount = int(amount_cents)
-        if amount <= 0:
-            errors["amount_cents"] = "Must be a positive integer (cents)."
-    except (TypeError, ValueError):
-        errors["amount_cents"] = "Must be a positive integer (cents)."
+        if type(amount_cents) is int:
+            amount = amount_cents
+        elif isinstance(amount_cents, str) and re.fullmatch(r"[+]?[0-9]+", amount_cents.strip()):
+            digits = amount_cents.strip().lstrip("+").lstrip("0") or "0"
+            if len(digits) > len(str(MAX_JOB_AMOUNT_CENTS)):
+                raise ValueError
+            amount = int(digits)
+        else:
+            raise ValueError
+        if not 0 < amount <= MAX_JOB_AMOUNT_CENTS:
+            raise ValueError
+    except ValueError:
+        errors["amount_cents"] = f"Must be a whole number of cents from 1 through {MAX_JOB_AMOUNT_CENTS}."
         amount = 0
     if booking_source not in BOOKING_SOURCES:
         errors["booking_source"] = f"Must be one of: {', '.join(BOOKING_SOURCES)}."

@@ -117,3 +117,7 @@ A holdout requires a nonblank run name after trimming. The API accepts an
 explicit list of positive integer customer IDs, or uses the scored cohort
 if IDs are omitted. Duplicate IDs do not create duplicate assignments;
 well-formed unknown IDs are skipped. Validation happens before replacement.
+
+Synthetic job history accepts positive whole cents within SQLite's signed
+integer range. Plain integer text is accepted exactly; booleans, decimal
+amounts and out-of-range values are rejected before any job or audit write.
