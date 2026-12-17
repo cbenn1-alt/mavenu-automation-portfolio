@@ -17,6 +17,9 @@ Open `/project_q04` and type:
 | `7015550142` | I found this opening in our booking system: Monday morning (slot AV-101). Should I book it for you? Please reply yes or no. |
 | `yes` | You're booked! Your confirmation reference is QB-CONV-000001-001. … |
 
+A confirmed booking closes the local chat. The confirmation does not promise a
+reply or a human handoff through this terminal conversation.
+
 Then check `/project_q04/bookings` for the adapter-confirmed row and
 `GET /api/booking-agent/conversations/CONV-000001` for the full
 transcript + per-turn decision log (note the masked phone).

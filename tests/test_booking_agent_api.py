@@ -57,7 +57,17 @@ def test_api_turn_on_terminal_conversation_conflicts(app):
     data = _start(app)
     pid = data["public_id"]
     for msg in HAPPY:
-        _post(app, f"/api/booking-agent/conversations/{pid}/turns", {"text": msg})
+        status, _, body = _post(
+            app, f"/api/booking-agent/conversations/{pid}/turns", {"text": msg})
+        assert status == 200
+    booked = json.loads(body)
+    assert booked["state"] == "booked"
+    status, _, transcript = _get(app, f"/api/booking-agent/conversations/{pid}")
+    assert status == 200
+    ref = json.loads(transcript)["booking_ref"]
+    assert ref and f"confirmation reference is {ref}." in booked["agent_message"]
+    assert "This conversation is closed." in booked["agent_message"]
+    assert "reply here" not in booked["agent_message"].lower()
     status, _, body = _post(
         app, f"/api/booking-agent/conversations/{pid}/turns", {"text": "hello?"})
     assert status == 409

@@ -622,8 +622,8 @@ def _complete_booking(
         state=BOOKED,
         agent_message=(
             f"You're booked! Your confirmation reference is {ref}. "
-            "We'll see you then — reply here if anything changes and a "
-            "person on our team will help."
+            "This conversation is closed. Contact the business directly "
+            "if you need to make a change."
         ),
         confidence=result.confidence,
         action="book",
