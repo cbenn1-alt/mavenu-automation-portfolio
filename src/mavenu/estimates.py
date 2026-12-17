@@ -414,7 +414,8 @@ def set_unsubscribed(
     *, now: Optional[datetime] = None,
 ) -> dict:
     """Opt a customer out of follow-ups. A stop rule: unsubscribed estimates
-    are excluded from every cadence run, in any state."""
+    are excluded from every cadence run, in any state. Repeated requests
+    return the existing opt-out without recording another state change."""
     now_iso = _now_or(now).isoformat()
     event_type = "estimate.unsubscribed"
     detail = {"stops_cadence": True}
@@ -422,6 +423,8 @@ def set_unsubscribed(
         estimate = get_estimate(conn, public_id)
         if estimate is None:
             raise KeyError(f"No estimate {public_id!r}.")
+        if estimate["unsubscribed"]:
+            return estimate
         conn.execute(
             "UPDATE estimates SET unsubscribed = 1, updated_at = ? WHERE id = ?",
             (now_iso, estimate["id"]),
