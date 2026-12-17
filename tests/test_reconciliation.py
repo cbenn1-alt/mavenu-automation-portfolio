@@ -1172,3 +1172,32 @@ def test_payment_reimport_flags_changed_core_fields_without_overwriting(conn, ch
     assert not conn.execute("SELECT 1 FROM recon_exceptions").fetchone()
     replay = ingest_payments(conn, header + row(amount="60", note="New note"), now=NOW)
     assert replay["inserted"] == 0 and replay["skipped_idempotent"] == 1 and not replay["errors"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"amount": "60.01"}, {"issued_date": "2026-10-02"},
+    {"due_date": "2026-11-01"}, {"customer": "Different customer"},
+])
+@pytest.mark.parametrize("same_upload", [False, True])
+def test_invoice_reimport_flags_changed_core_fields_without_overwriting(conn, changes, same_upload):
+    columns = ("invoice_id", "customer", "amount", "issued_date", "due_date")
+    invoice = dict(zip(columns, ("I-1", "Example", "60.00", "2026-10-01", "2026-10-31")))
+    header = ",".join(columns) + "\n"
+
+    def row(**overrides):
+        return ",".join((invoice | overrides)[name] for name in columns) + "\n"
+
+    if not same_upload:
+        assert ingest_invoices(conn, header + row(), now=NOW)["inserted"] == 1
+    result = ingest_invoices(
+        conn, header + (row() if same_upload else "") + row(**changes) + row(invoice_id="I-2"), now=NOW,
+    )
+    assert result["inserted"] == (2 if same_upload else 1)
+    assert result["skipped_idempotent"] == 0
+    assert result["errors"] == [{"row": 2 if same_upload else 1, "invoice_conflict":
+        "Invoice ID already exists with different invoice details; the original was kept."}]
+    saved = conn.execute("SELECT customer, amount_cents, issued_date, due_date "
+                         "FROM recon_invoices WHERE invoice_id='I-1'").fetchone()
+    assert tuple(saved) == ("Example", 6000, "2026-10-01", "2026-10-31")
+    replay = ingest_invoices(conn, header + row(amount="60"), now=NOW)
+    assert replay["inserted"] == 0 and replay["skipped_idempotent"] == 1 and not replay["errors"]

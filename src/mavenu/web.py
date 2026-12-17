@@ -2356,6 +2356,7 @@ system proposes, never posts.</p>
             conn.close()
         if result["errors"]:
             reasons = {
+                "invoice_conflict": "Invoice ID already exists with different invoice details; the original was kept.",
                 "invoice_id": "Provide an invoice ID.",
                 "payment_conflict": "Payment ID already exists with different payment details; the original was kept.",
                 "payment_id": "Provide a payment ID.",
