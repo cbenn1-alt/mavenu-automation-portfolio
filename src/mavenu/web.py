@@ -10124,7 +10124,7 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
         trans_form = (
             f"""<form method="post" action="/project_q02/estimates/{estimate['public_id']}">
 <input type="hidden" name="action" value="transition">
-<label>Move to <select name="to_state">{trans_opts}</select></label>
+<label>Move to <select name="to_state" required><option value="" selected>Choose a state</option>{trans_opts}</select></label>
 <label>Decline reason (required only when declining)
 <select name="decline_reason"><option value="" selected>Choose a reason</option>{reason_opts}</select></label>
 <label>Decline note <input name="decline_note" placeholder="optional"></label>

@@ -533,3 +533,29 @@ def test_q02_create_validation_preserves_submitted_trade_and_draft(app):
     estimate = json.loads(payload)
     assert estimate["service_type"] == "roofing"
     assert estimate["amount_cents"] == 1234
+
+
+def test_q02_browser_lifecycle_transition_requires_explicit_target(app, settings):
+    pid = create_sent(app, settings, days_ago=1)["public_id"]
+    page_path = f"/project_q02/estimates/{pid}"
+    detail_path = f"/api/estimates/{pid}"
+    status, _, page = wsgi_call(app, "GET", page_path)
+    assert status == 200
+    assert b'<select name="to_state" required><option value="" selected>' in page
+    assert b'<option value="accepted">accepted</option>' in page
+
+    def submit(target):
+        form = urlencode({"action": "transition", "to_state": target, "decline_reason": ""})
+        return wsgi_call(app, "POST", page_path, body=form.encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    before = json.loads(api(app, "GET", detail_path)[2])
+    assert before["state"] == "sent"
+    assert submit("")[0] == 400
+    assert json.loads(api(app, "GET", detail_path)[2]) == before
+
+    assert submit("accepted")[0] == 303
+    after = json.loads(api(app, "GET", detail_path)[2])
+    assert after["state"] == "accepted"
+    assert len(after["events"]) == len(before["events"]) + 1
+    assert after["events"][-1]["event_type"] == "estimate.accepted"
