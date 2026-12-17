@@ -60,9 +60,9 @@ they need help. The demo does not schedule an appointment in this case.
    In **Open**, confirm the case shows HVAC and the requested window.
    The list shows whether ZIP and contact details were captured, and a
    transcript entry count. It does not display those values or the transcript.
-2. Select **Claim**. Once saved, select **Claimed** to find the same
+2. Select **Claim**. Once saved, follow **Open claimed handoffs** to find the same
    conversation. Verify the latest UTC move is `open → claimed`.
-3. Select **Resolve**, then **Resolved** once saved. Verify the latest UTC
+3. Select **Resolve**, then follow **Open resolved handoffs** once saved. Verify the latest UTC
    move is `claimed → resolved`. This records an operator decision only.
    It does not reopen the chat, contact anyone, or create a booking.
 4. Open [Bookings](http://localhost:8123/project_q04/bookings) and verify

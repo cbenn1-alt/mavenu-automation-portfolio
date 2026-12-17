@@ -2142,8 +2142,16 @@ async function updateHandoff(button) {
     }
     if (response.status === 200) {
       if (saved && saved.id === Number(handoffId) && saved.status === nextStatus) {
-        note.textContent = "Saved. Refresh to update this view.";
-        return;
+        const href = nextStatus === "claimed" ? "/project_q04/handoffs?status=claimed"
+          : nextStatus === "resolved" ? "/project_q04/handoffs?status=resolved" : null;
+        if (href) {
+          const link = document.createElement("a");
+          link.href = href;
+          link.textContent = "Open " + nextStatus + " handoffs";
+          note.textContent = "Saved. ";
+          note.appendChild(link);
+          return;
+        }
       }
     }
   } catch (_) {
