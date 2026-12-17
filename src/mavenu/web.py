@@ -2063,7 +2063,7 @@ startConv();
             return _html(422, "Invalid handoff status", "<p>" + html.escape(str(exc)) + "</p>")
         conn = self._conn()
         try:
-            queue = ba_service.handoff_queue(conn, status=selected)
+            queue = ba_service.handoff_queue(conn, status=selected, include_status_audit=True)
         finally:
             conn.close()
         def action(h):
@@ -2093,14 +2093,23 @@ startConv();
                      f"Transcript entries: {len(handoff['transcript'])}"]
             return "<br>".join(parts)
 
+        def latest_move(handoff):
+            move = handoff["latest_status_move"]
+            if move is None:
+                return "No recorded status move"
+            prior = html.escape(move["from_status"])
+            current = html.escape(move["to_status"])
+            at = html.escape(move["at"])
+            return f"{prior} → {current}<br><time datetime='{at}'>{at}</time>"
+
         rows = "".join(
             f"<tr><td>{h['id']}</td>"
             f"<td><a href=\"/api/booking-agent/conversations/{h['conversation_public_id']}\">"
             f"{h['conversation_public_id']}</a></td>"
             f"<td>{h['reason']}</td><td>{h['status']}</td>"
-            f"<td>{context(h)}</td><td>{h['created_at']}</td><td>{action(h)}</td></tr>"
+            f"<td>{context(h)}</td><td>{latest_move(h)}</td><td>{h['created_at']}</td><td>{action(h)}</td></tr>"
             for h in queue
-        ) or f"<tr><td colspan='7'>No {selected} handoffs. Synthetic demo data only.</td></tr>"
+        ) or f"<tr><td colspan='8'>No {selected} handoffs. Synthetic demo data only.</td></tr>"
         filters = " · ".join(
             f'<a href="/project_q04/handoffs?status={name}">{name.capitalize()}</a>'
             if name != selected else f"<strong>{name.capitalize()}</strong>"
@@ -2111,7 +2120,7 @@ startConv();
 <p>Show: {filters}</p>
 <p>Captured context uses the saved handoff snapshot. Contact details are not shown in the queue.
 Actions use the status shown when you opened this page. Refresh to see later changes.</p>
-<table id="q04-handoff-queue"><tr><th>ID</th><th>Conversation</th><th>Reason</th><th>Status</th><th>Captured context</th><th>Created</th><th>Action</th></tr>
+<table id="q04-handoff-queue"><tr><th>ID</th><th>Conversation</th><th>Reason</th><th>Status</th><th>Captured context</th><th>Latest status move (UTC)</th><th>Created</th><th>Action</th></tr>
 {rows}</table></div>"""
         body += """
 <script>""" + self._Q04_REQUEST_SCRIPT + """

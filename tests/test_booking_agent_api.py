@@ -565,3 +565,32 @@ def test_handoff_status_audit_records_only_committed_state_changes(app, conn):
     conn.rollback()
     assert evidence() == [first]
     assert ba.handoff_queue(conn, status="claimed")[0]["id"] == hid
+
+
+def test_handoff_browser_shows_latest_status_move_without_changing_json_or_data(app, conn):
+    pid = _start(app)["public_id"]
+    assert _post(app, f"/api/booking-agent/conversations/{pid}/turns",
+                 {"text": "gibberish xyz"})[0] == 200
+    queue = "/api/booking-agent/handoffs"
+    hid = json.loads(_get(app, queue)[2])["handoffs"][0]["id"]
+
+    def view(path, status):
+        return _get(lambda environ, start: app({**environ, "QUERY_STRING": "status=" + status}, start), path)
+
+    browser = "/project_q04/handoffs"
+    assert b"No recorded status move" in view(browser, "open")[2]
+    for prior, current in (("open", "claimed"), ("claimed", "resolved")):
+        assert _post(app, f"{queue}/{hid}", {"status": current, "expected_status": prior})[0] == 200
+        before = list(conn.iterdump())
+        status, _, page = view(browser, current)
+        assert status == 200 and f"{prior} → {current}".encode() in page
+        assert "Latest status move (UTC)".encode() in page
+        at = conn.execute(
+            "SELECT created_at FROM booking_handoff_status_events WHERE handoff_id = ? ORDER BY id DESC LIMIT 1",
+            (hid,),
+        ).fetchone()[0]
+        assert at.endswith("+00:00") and at.encode() in page
+        if current == "resolved":
+            assert "open → claimed".encode() not in page
+        assert "latest_status_move" not in json.loads(view(queue, current)[2])["handoffs"][0]
+        assert list(conn.iterdump()) == before
