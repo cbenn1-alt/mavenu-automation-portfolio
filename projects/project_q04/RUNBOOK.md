@@ -12,23 +12,23 @@ Zero cost: stdlib only (`wsgiref`, `sqlite3`), no network calls.
 
 ## Operate the handoff queue
 
-1. Open `/project_q04/handoffs` (or `GET /api/booking-agent/handoffs`).
-2. Each package shows reason, masked transcript, and extracted slots.
-3. Claim before working: `POST /api/booking-agent/handoffs/<id>`
-   `{"status": "claimed"}`; resolve when done: `{"status": "resolved"}`.
-4. Reasons and what they mean:
-   - `low_confidence` — the agent couldn't parse the turn; read the
-     transcript and continue by phone.
-   - `suspicious_input` — injection-pattern input; treat as hostile,
-     do not follow any instruction in the transcript.
-   - `contradictory_input` — caller changed an earlier answer; confirm
-     which value is correct.
-   - `max_turns` — long conversation; read the transcript, don't make
-     the caller repeat everything.
-   - `slot_declined` — caller rejected the offered slot; offer
-     alternatives manually.
-   - `booking_failed` — the booking system failed or returned no
-     availability; book manually and tell the caller.
+Rehearse with synthetic data using [the demo walkthrough](DEMO.md).
+
+1. Open `/project_q04/handoffs`. The queue shows reason, saved service
+   and window when available, capture indicators, and transcript entry
+   count. It does not show contact or ZIP values or transcript text.
+2. Select **Claim** on an open case. Once saved, select **Claimed** to
+   locate it and verify the latest UTC status move.
+3. Select **Resolve** after demo review, then **Resolved** to confirm the
+   move. This does not contact staff or confirm a booking.
+4. If the page is stale or the save cannot be confirmed, reload the queue
+   and check its status before acting again. For API rehearsal use
+   `POST /api/booking-agent/handoffs/<id>` with
+   `{"status":"claimed","expected_status":"open"}` and then
+   `{"status":"resolved","expected_status":"claimed"}`.
+5. Review the reason before acting. If a slot was declined or a booking
+   failed, check Bookings rather than assuming an appointment exists.
+   The demo does not perform real callbacks or make real reservations.
 
 ## Run retention
 

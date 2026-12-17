@@ -594,3 +594,37 @@ def test_handoff_browser_shows_latest_status_move_without_changing_json_or_data(
             assert "open → claimed".encode() not in page
         assert "latest_status_move" not in json.loads(view(queue, current)[2])["handoffs"][0]
         assert list(conn.iterdump()) == before
+
+
+def test_documented_declined_slot_operator_handoff(app):
+    """Rehearse the published demo turns and the resulting operator workflow."""
+    import re
+    from pathlib import Path
+
+    demo = Path(__file__).resolve().parents[1] / "projects/project_q04/DEMO.md"
+    fixture, = re.findall(r"```text\n(.*?)```", demo.read_text(encoding="utf-8"), re.S)
+    turns = fixture.strip().splitlines()
+    pid = _start(app)["public_id"]
+    for text in turns:
+        status, _, body = _post(app, f"/api/booking-agent/conversations/{pid}/turns", {"text": text})
+        assert status == 200
+    reply = json.loads(body)
+    assert reply["state"] == "handoff" and reply["handoff_reason"] == "slot_declined"
+    assert "No booking was confirmed" in reply["agent_message"]
+    assert "does not call or message staff" in reply["agent_message"]
+    api_path, page_path = "/api/booking-agent/handoffs", "/project_q04/handoffs"
+    case, = json.loads(_get(app, api_path)[2])["handoffs"]
+    assert case["conversation_public_id"] == pid
+    queue = _get(app, page_path)[2]
+    assert b"Service: hvac" in queue and b"window: tuesday morning" in queue.lower()
+    assert b"ZIP captured" in queue and b"Contact captured" in queue
+    assert all(turns[i].encode() not in queue for i in (1, 3, 4))
+
+    for prior, current in (("open", "claimed"), ("claimed", "resolved")):
+        status, _, body = _post(app, f"{api_path}/{case['id']}",
+                                {"status": current, "expected_status": prior})
+        assert status == 200 and json.loads(body) == {"id": case["id"], "status": current}
+        visible = _get(lambda env, start: app({**env, "QUERY_STRING": "status=" + current}, start), page_path)
+        assert visible[0] == 200 and pid.encode() in visible[2]
+        assert f"{prior} → {current}".encode() in visible[2]
+    assert json.loads(_get(app, "/api/booking-agent/bookings")[2])["bookings"] == []
