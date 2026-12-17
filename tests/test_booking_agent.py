@@ -342,7 +342,7 @@ def test_start_identifies_as_automated():
     assert r.state == SERVICE
     assert r.transition == ("greeting", SERVICE)
     assert "automated" in r.agent_message.lower()
-    assert "person" in r.agent_message.lower() or "human" in r.agent_message.lower()
+    assert "won't contact staff" in r.agent_message.lower()
 
 
 def test_happy_path_reaches_booked(conn):
@@ -935,7 +935,7 @@ def test_malformed_first_offer_hands_off_without_substitution(conn, first_offer)
     queue_item = ba.handoff_queue(conn)[0]
     assert queue_item["conversation_public_id"] == pid
     assert queue_item["reason_detail"] == (
-        "the booking system did not return a valid opening; a human will follow up"
+        "the booking system did not return a valid opening"
     )
     assert ba.list_bookings(conn) == []
 
@@ -952,7 +952,7 @@ def test_empty_availability_keeps_existing_handoff_reason(conn):
     assert states[-1]["state"] == HANDOFF
     assert states[-1]["handoff_reason"] == "booking_failed"
     assert ba.handoff_queue(conn)[0]["reason_detail"] == (
-        "the booking system returned no availability; a human will follow up"
+        "the booking system returned no availability"
     )
     assert ba.list_bookings(conn) == []
 
@@ -976,7 +976,7 @@ def test_nonlist_availability_hands_off_without_booking(conn, invalid_availabili
     assert states[-1]["handoff_reason"] == "booking_failed"
     assert ba.get_conversation(conn, pid)["booking_ref"] is None
     assert ba.handoff_queue(conn)[0]["reason_detail"] == (
-        "the booking system returned invalid availability; a human will follow up"
+        "the booking system returned invalid availability"
     )
     assert ba.list_bookings(conn) == []
 
@@ -997,7 +997,7 @@ def test_known_confirmation_failure_keeps_provider_details_out_of_handoff(conn):
     assert turns[-1]["handoff_reason"] == "booking_failed"
     assert adapter.attempts == 1 and ba.list_bookings(conn) == []
     assert handoff["reason_detail"] == (
-        "the booking system could not confirm the booking; a human will follow up"
+        "the booking system could not confirm the booking"
     )
     for result in (turns[-1], ba.get_conversation(conn, pid), handoff):
         assert adapter.name not in repr(result)

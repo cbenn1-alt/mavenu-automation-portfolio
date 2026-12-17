@@ -475,16 +475,16 @@ def _send_turn(conn, public_id, text, now, adapter, policy) -> dict[str, Any]:
 
     if result.state == CONFIRM and result.action == "ask":
         # Entering confirm: fetch adapter availability and present ONLY it.
-        detail = "the booking system returned no availability; a human will follow up"
+        detail = "the booking system returned no availability"
         try:
             slots = adapter.get_availability(filled.get("window", ""))
         except BookingError:
             # A known adapter outage also needs a human; don't expose error text.
             slots = []
-            detail = "the booking system could not check availability; a human will follow up"
+            detail = "the booking system could not check availability"
         if not isinstance(slots, list):
             slots = []
-            detail = "the booking system returned invalid availability; a human will follow up"
+            detail = "the booking system returned invalid availability"
         offer = slots[0] if slots else None
         slot_id = offer.get("slot_id") if isinstance(offer, Mapping) else None
         slot_when = offer.get("when") if isinstance(offer, Mapping) else None
@@ -492,7 +492,7 @@ def _send_turn(conn, public_id, text, now, adapter, policy) -> dict[str, Any]:
                 and isinstance(slot_when, str) and slot_when.strip()):
             # No verified availability from the adapter -> never invent times.
             if slots:
-                detail = "the booking system did not return a valid opening; a human will follow up"
+                detail = "the booking system did not return a valid opening"
             reason = "booking_failed"
             result = manager._handoff(CONFIRM, reason, detail, 0.0)
             _log_agent_turn(conn, conversation["id"], result, now)
@@ -595,7 +595,7 @@ def _complete_booking(
     except BookingError:
         detail = (
             "no recorded confirmation offer" if offer is None
-            else "the booking system could not confirm the booking; a human will follow up"
+            else "the booking system could not confirm the booking"
         )
     else:
         detail = None if isinstance(ref, str) and ref.strip() else (

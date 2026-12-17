@@ -2039,7 +2039,7 @@ async function sendTurn(ev) {
     document.getElementById("convstate").textContent = "state: " + j.state;
     if (j.handoff) {
       document.getElementById("handflag").textContent =
-        "handed off to a human (" + j.handoff_reason + ")";
+        "handoff recorded in the demo (" + j.handoff_reason + ")";
     }
     closed = j.handoff || j.state === "handoff" || j.state === "booked";
     chatStatus.textContent = "";

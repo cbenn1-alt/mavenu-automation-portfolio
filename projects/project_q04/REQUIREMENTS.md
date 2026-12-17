@@ -7,8 +7,8 @@ see EVIDENCE_MATRIX.md).
 
 1. **Greeting**: on conversation start the agent emits a greeting that
    (a) identifies itself as an *automated* booking assistant, (b) names the
-   demo business, (c) states it will connect the caller with a person
-   whenever unsure, and (d) asks for the service type.
+   demo business, (c) states the demo stops without contacting staff
+   when unsure, and (d) asks for the service type.
 2. **Slot-filling order**: service → location → preferred window →
    contact (name, then phone) → confirm. A single message may fill
    multiple slots opportunistically; the manager always advances to the
@@ -142,3 +142,7 @@ the queue before acting; the page never retries automatically.
 The browser handoff list previews allowlisted service and window labels from
 the saved handoff package. It shows ZIP and contact capture indicators and a
 transcript entry count, not ZIP/contact values or transcript text.
+
+Terminal handoff tells callers that no booking was confirmed in the demo,
+no staff were contacted, and they can contact the business directly. The
+synthetic operator queue retains its masked package and reason.
