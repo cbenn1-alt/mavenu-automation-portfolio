@@ -9826,7 +9826,7 @@ with an optional <code>Idempotency-Key</code> header. See
         outcome_form = (
             f"""<form method="post" action="/project_q01/calls/{call['public_id']}">
 <input type="hidden" name="action" value="outcome">
-<label>Log outcome <select name="to_state">{trans_opts}</select></label>
+<label>Log outcome <select name="to_state" required><option value="" selected>Choose an outcome</option>{trans_opts}</select></label>
 <label>Your name <input name="actor" value="agent"></label>
 <p><button type="submit">Log outcome</button></p></form>"""
             if allowed else "<p><em>Terminal state — no further outcomes.</em></p>"
