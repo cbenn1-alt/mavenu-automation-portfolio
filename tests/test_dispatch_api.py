@@ -130,7 +130,7 @@ def test_pages_render(app):
     run_id = json.loads(body)["run_id"]
     s, _, body = _get(app, f"/project_q09/runs/{run_id}")
     assert s == 200
-    assert b"Honest gap" in body
+    assert b"Raw cost gap" in body
     assert b"Infeasibility report" in body
     s, _, _ = _get(app, "/project_q09/runs/999999")
     assert s == 422  # unknown run -> error page
@@ -239,3 +239,32 @@ def test_dashboard_counts_all_runs_but_links_only_latest_twenty(app):
              for i in reversed(ids[1:])]
     assert [page.index(link) for link in links] == sorted(page.index(link) for link in links)
     assert f'/project_q09/runs/{ids[-1]}">Latest run detail'.encode() in page
+
+
+def test_run_pages_distinguish_known_different_coverage_and_legacy_unknown(app, conn):
+    _post(app, "/api/dispatch/seed", {"seed": 7, "n_techs": 4, "n_jobs": 10})
+    status, _, response = _post(app, "/api/dispatch/run", {})
+    assert status == 200
+    run = json.loads(response)
+    assert isinstance(run["same_job_set"], bool)
+    assert isinstance(run["baseline_assigned_count"], int)
+    run_id = run["run_id"]
+    conn.execute("UPDATE dispatch_runs SET same_job_set = 0 WHERE id = ?", (run_id,))
+    conn.commit()
+    _, _, page = _get(app, f"/project_q09/runs/{run_id}")
+    assert b"do not establish which plan is better" in page
+    assert b"Different jobs" in _get(app, "/project_q09")[2]
+    conn.execute("UPDATE dispatch_runs SET same_job_set = NULL, baseline_assigned_count = NULL WHERE id = ?", (run_id,))
+    conn.commit()
+    assert b"Coverage unknown" in _get(app, f"/project_q09/runs/{run_id}")[2]
+    assert b"<td>Unknown</td><td>Unknown</td>" in _get(app, "/project_q09")[2]
+
+
+def test_zero_cost_baseline_displays_gap_as_unavailable(app):
+    status, _, body = _post(app, "/api/dispatch/run", {})
+    assert status == 200
+    run = json.loads(body)
+    assert run["baseline_cost"] == 0 and run["cost_gap_pct"] == 0
+    _, _, page = _get(app, f"/project_q09/runs/{run['run_id']}")
+    assert b"Raw cost gap: N/A (baseline cost is zero)" in page
+    assert b"<td>N/A</td>" in _get(app, "/project_q09")[2]

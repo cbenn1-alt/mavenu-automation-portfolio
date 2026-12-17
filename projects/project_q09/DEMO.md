@@ -19,8 +19,9 @@ synthetic; the demo runs against fabricated techs, jobs, and zones.
    - the proposed plan: every job → tech + time slot + travel time;
    - **reason codes** on every assignment (`SKILL_MATCH`,
      `ZONE_PROXIMITY`, `LOAD_BALANCE`, …) — the solver explains itself;
-   - the **honest gap** vs. the nearest-available baseline (e.g.
-     +24.0% — and on some days it loses; say so, that's the point);
+   - the **raw cost gap** plus assignment coverage vs. the nearest-available
+     baseline. If the plans cover different jobs, the raw gap does not tell
+     you which plan is better;
    - the **infeasibility report**: jobs that couldn't be placed, each
      with explicit violated-constraint codes — never silent drops.
 2. **Play dispatcher.** Go to *Q09 Overrides*. Pin a job to a specific

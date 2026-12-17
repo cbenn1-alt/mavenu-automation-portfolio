@@ -904,6 +904,9 @@ def run_solver(conn: sqlite3.Connection,
 
         baseline = NearestAvailableBaseline(lateness_weight=weight)
         baseline_solution = baseline.solve(jobs, techs, pins)
+        baseline_jobs = {a.job_id for a in baseline_solution.assignments}
+        baseline_assigned_count = len(baseline_jobs)
+        same_job_set = baseline_jobs == assignments.keys()
         duration_ms = int((time.perf_counter() - t0) * 1000)
 
         if baseline_solution.total_cost > 0:
@@ -917,13 +920,13 @@ def run_solver(conn: sqlite3.Connection,
             """INSERT INTO dispatch_runs
                (solver, policy_params, total_cost, total_travel, total_lateness,
                 baseline_cost, baseline_travel, cost_gap_pct, assigned_count,
-                infeasible_count, duration_ms, actor, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                infeasible_count, duration_ms, actor, created_at, baseline_assigned_count, same_job_set)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (policy.name, json.dumps(policy.params, sort_keys=True),
              cost, travel, lateness,
              baseline_solution.total_cost, baseline_solution.total_travel,
              gap_pct, len(solution.assignments), len(solution.infeasible),
-             duration_ms, actor, created))
+             duration_ms, actor, created, baseline_assigned_count, same_job_set))
         run_id = cur.lastrowid
         for a in solution.assignments:
             if not a.reason_codes:
@@ -971,6 +974,8 @@ def run_solver(conn: sqlite3.Connection,
         "baseline_cost": baseline_solution.total_cost,
         "baseline_travel": baseline_solution.total_travel,
         "cost_gap_pct": gap_pct,
+        "baseline_assigned_count": baseline_assigned_count,
+        "same_job_set": same_job_set,
         "duration_ms": duration_ms,
     }
 
@@ -1009,8 +1014,11 @@ def run_detail(conn: sqlite3.Connection, run_id: int) -> dict:
            JOIN dispatch_jobs j ON j.id = i.job_id
            WHERE i.run_id = ? ORDER BY j.external_id""",
         (run_id,)).fetchall()
+    result = dict(run)
+    if result["same_job_set"] is not None:
+        result["same_job_set"] = bool(result["same_job_set"])
     return {
-        "run": dict(run),
+        "run": result,
         "assignments": [dict(r) for r in assigns],
         "infeasible": [dict(r) for r in infeasible],
     }
@@ -1025,7 +1033,7 @@ def dashboard_snapshot(conn: sqlite3.Connection) -> dict:
                       (SELECT COUNT(*) FROM dispatch_runs) AS run_count
            ), recent AS (
                SELECT id, solver, assigned_count, infeasible_count, total_cost,
-                      baseline_cost, cost_gap_pct, created_at
+                      baseline_cost, cost_gap_pct, created_at, baseline_assigned_count, same_job_set
                FROM dispatch_runs ORDER BY id DESC LIMIT 20
            )
            SELECT *

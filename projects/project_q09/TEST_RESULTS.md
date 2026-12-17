@@ -45,13 +45,14 @@ identical hard constraints and pins on both sides:
         mean gap 34.58%, min -12.30%, max 81.79%
 ```
 
-- Mean gap **+34.58%** (positive = heuristic beats baseline); median
+- Mean gap **+34.58%** (positive = lower heuristic total cost); median
   +35.94%; stdev 16.39%.
-- Heuristic wins **246 / 250** days. On 4 days the baseline wins; the
-  worst day is **−12.30%** — reported here, not hidden. The heuristic is
+- The heuristic total cost was lower on **246 / 250** days. The baseline
+  total was lower on four days, with the most negative raw gap **−12.30%**. The heuristic is
   NOT optimal, and the baseline comparison exists to say so honestly.
 - The gap compares total plan cost; assigned *sets* can differ between
-  the two plans (documented in ARCHITECTURE.md).
+  the two plans (documented in ARCHITECTURE.md). These totals do not
+  determine which plan was better when they assigned different jobs.
 
 Constraint compliance (recorded from the run):
 
