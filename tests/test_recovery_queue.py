@@ -549,3 +549,38 @@ def test_dashboard_page_pins_ingestion_health_and_metrics_to_same_snapshot(app, 
     assert status == 200
     assert b"<th>Total missed calls</th><th>1</th>" in after
     assert b"Ingestion feed is current." in after
+
+
+@pytest.mark.parametrize("action_prefix", ["", "action=&", "action=save&"])
+def test_browser_call_action_requires_explicit_intent(app, action_prefix):
+    status, _, _ = json_call(app, "POST", "/api/missed-calls",
+                             {"timestamp": "2026-10-23T10:00:00", "caller_id": "7015550142"})
+    assert status == 201
+    page_path = "/project_q01/calls/MC-000001"
+    api_path = "/api/missed-calls/MC-000001"
+
+    def call():
+        return json.loads(json_call(app, "GET", api_path)[2])
+
+    def submit(data):
+        return wsgi_call(app, "POST", page_path, body=data.encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    before = call()
+    assert before["state"] == "pending"
+    fields = "to_state=attempted&assignee=Alex&actor=operator"
+    status, _, body = submit(action_prefix + fields)
+    assert status == 400 and b"Choose Claim or Outcome." in body
+    assert call() == before
+
+    assert submit("action=claim&" + fields)[0] == 303
+    claimed = call()
+    assert claimed["state"] == "pending" and claimed["assigned_to"] == "Alex"
+    assert [e["event_type"] for e in claimed["events"][len(before["events"]):]] == ["call.claimed"]
+    assert claimed["events"][-1]["actor"] == "agent:operator"
+
+    assert submit("action=outcome&" + fields)[0] == 303
+    attempted = call()
+    assert attempted["state"] == "attempted" and attempted["assigned_to"] == "Alex"
+    assert [e["event_type"] for e in attempted["events"][len(claimed["events"]):]] == ["call.attempted"]
+    assert attempted["events"][-1]["actor"] == "agent:operator"
