@@ -64,6 +64,9 @@ see EVIDENCE_MATRIX.md).
     workflow for the human operator. Browser and API queue views default to
     open and can list claimed or resolved handoffs. Status changes preserve the caller's
     transaction boundary.
+    Operators may include an expected current status with the status change;
+    a stale comparison returns conflict without changing the row. Omitting
+    the comparison retains the prior unconditional behavior.
 15. **PII masking**: caller text and slot values masked before storage
     (phones, emails, minimized names); raw PII never persisted.
 16. **Retention**: closed conversations lose transcript text and slot

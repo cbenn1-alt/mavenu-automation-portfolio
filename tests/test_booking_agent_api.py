@@ -305,3 +305,23 @@ def test_handoff_operator_can_find_same_case_after_claim_and_resolution(app):
     assert status == 422 and json.loads(body)["error"]["code"] == "validation_failed"
     status, _, body = get_status(page_path, "pending")
     assert status == 422 and b"Invalid handoff status" in body
+
+
+def test_handoff_expected_status_prevents_stale_operator_update(app):
+    pid = _start(app)["public_id"]
+    _post(app, f"/api/booking-agent/conversations/{pid}/turns", {"text": "gibberish xyz"})
+    queue = "/api/booking-agent/handoffs"
+    observed_a = json.loads(_get(app, queue)[2])["handoffs"][0]
+    observed_b = json.loads(_get(app, queue)[2])["handoffs"][0]
+    assert observed_a["id"] == observed_b["id"] and observed_a["status"] == observed_b["status"] == "open"
+    path = f"{queue}/{observed_a['id']}"
+    assert _post(app, path, {"status": "claimed", "expected_status": observed_a["status"]})[0] == 200
+    status, _, body = _post(app, path, {"status": "resolved", "expected_status": observed_b["status"]})
+    assert status == 409 and json.loads(body)["error"]["code"] == "conflict"
+    status, _, body = _post(app, path, {"status": "open", "expected_status": None})
+    assert status == 422 and json.loads(body)["error"]["code"] == "validation_failed"
+    assert _post(app, f"{queue}/999999", {"status": "resolved", "expected_status": "open"})[0] == 404
+
+    assert _post(app, path, {"status": "resolved", "expected_status": "claimed"})[0] == 200
+    assert _post(app, path, {"status": "open"})[0] == 200
+    assert json.loads(_get(app, queue)[2])["handoffs"][0]["status"] == "open"

@@ -2182,10 +2182,17 @@ the agent cannot write a booking on its own.</p>
     def api_ba_handoff_status(self, handoff_id, environ):
         data = self._read_json(environ)
         status = data.get("status", "")
+        expected = data.get("expected_status")
+        if "expected_status" in data and expected not in ("open", "claimed", "resolved"):
+            return _json(422, _error_envelope(
+                "validation_failed", "Expected handoff status must be open, claimed, or resolved."
+            ))
         conn = self._conn()
         try:
             try:
-                ba_service.set_handoff_status(conn, int(handoff_id), status)
+                ba_service.set_handoff_status(conn, int(handoff_id), status, expected_status=expected)
+            except ba_service.HandoffConflict as exc:
+                return _json(409, _error_envelope("conflict", str(exc)))
             except KeyError:
                 return _json(404, _error_envelope("not_found",
                                                  f"No handoff {handoff_id!r}."))

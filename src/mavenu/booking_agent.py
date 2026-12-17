@@ -690,17 +690,35 @@ def handoff_queue(conn: sqlite3.Connection, status: str = "open") -> list[dict[s
     return out
 
 
+class HandoffConflict(RuntimeError):
+    """The handoff no longer has the status the operator observed."""
+
+
 def set_handoff_status(
-    conn: sqlite3.Connection, handoff_id: int, status: str
+    conn: sqlite3.Connection, handoff_id: int, status: str,
+    *, expected_status: Optional[str] = None,
 ) -> None:
-    """Claim or resolve a handoff (human queue workflow)."""
-    if status not in ("open", "claimed", "resolved"):
+    """Set a handoff status, optionally requiring the observed current status."""
+    statuses = ("open", "claimed", "resolved")
+    if status not in statuses:
         raise ValueError(f"bad handoff status {status!r}")
+    if expected_status is not None and expected_status not in statuses:
+        raise ValueError("Expected handoff status must be open, claimed, or resolved.")
     with _booking_scope(conn):
-        cur = conn.execute(
-            "UPDATE booking_handoffs SET status = ? WHERE id = ?", (status, handoff_id)
-        )
+        if expected_status is None:
+            cur = conn.execute(
+                "UPDATE booking_handoffs SET status = ? WHERE id = ?", (status, handoff_id)
+            )
+        else:
+            cur = conn.execute(
+                "UPDATE booking_handoffs SET status = ? WHERE id = ? AND status = ?",
+                (status, handoff_id, expected_status),
+            )
         if cur.rowcount == 0:
+            if expected_status is not None and conn.execute(
+                "SELECT 1 FROM booking_handoffs WHERE id = ?", (handoff_id,)
+            ).fetchone() is not None:
+                raise HandoffConflict("Handoff status changed. Refresh the queue and try again.")
             raise KeyError(f"unknown handoff {handoff_id}")
 
 
