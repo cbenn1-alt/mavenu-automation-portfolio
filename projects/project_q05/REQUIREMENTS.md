@@ -39,3 +39,8 @@
 - Authenticated multi-user access (actor stamps are form/API fields).
 - Automated write-offs — `written_off` requires an explicit human transition.
 - Real-time/streaming ingest (batch CSV + JSON API only).
+
+Exception aging uses the as-of clock's calendar (UTC by default); equivalent
+creation instants have the same age regardless of their stored offsets. Naive
+timestamps and clocks retain their UTC interpretation. Invoice due dates stay
+calendar dates and are not timezone-converted.

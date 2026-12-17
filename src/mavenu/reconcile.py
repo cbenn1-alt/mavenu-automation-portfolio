@@ -801,8 +801,9 @@ EXCEPTION_AGING_BUCKETS = ("0-7 days", "8-30 days", "31+ days")
 def exception_aging(
     conn: sqlite3.Connection, *, now: Optional[datetime] = None
 ) -> dict:
-    """Open (and investigating) exceptions by age since creation."""
-    today = _now_or(now).date()
+    """Open and investigating exceptions by date in the reporting timezone."""
+    moment = _now_or(now)
+    today = moment.date()
     buckets: dict[str, dict] = {
         b: {"exception_count": 0, "kinds": {}} for b in EXCEPTION_AGING_BUCKETS
     }
@@ -813,7 +814,7 @@ def exception_aging(
         created = datetime.fromisoformat(r["created_at"])
         if created.tzinfo is None:
             created = created.replace(tzinfo=timezone.utc)
-        age_days = (today - created.date()).days
+        age_days = (today - created.astimezone(moment.tzinfo).date()).days
         bucket = (
             "0-7 days" if age_days <= 7 else ("8-30 days" if age_days <= 30 else "31+ days")
         )
