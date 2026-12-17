@@ -1024,7 +1024,7 @@ def latest_run_id(conn: sqlite3.Connection) -> Optional[int]:
 
 def seed_demo(conn: sqlite3.Connection, seed: int = 7, n_techs: int = 6,
               n_jobs: int = 24, actor: str = "demo") -> dict:
-    """Load a deterministic synthetic demo day (techs + jobs)."""
+    """Atomically load a deterministic synthetic demo day (techs + jobs)."""
     errors = {}
     # Keep generated IDs valid for both the technician and job prefixes.
     seed_width = JOB_ID_MAX_CHARS - len("job--500")
@@ -1037,13 +1037,15 @@ def seed_demo(conn: sqlite3.Connection, seed: int = 7, n_techs: int = 6,
     if errors:
         raise ValidationError(errors)
     tech_dicts, job_dicts = synthetic_day(seed, n_techs, n_jobs)
-    created_techs = sum(
-        1 for t in tech_dicts
-        if not create_tech(conn, t, actor=actor)["replayed"])
-    created_jobs = sum(
-        1 for j in job_dicts
-        if not create_job(conn, j, actor=actor)["replayed"])
-    return {"seed": seed, "techs_created": created_techs,
-            "jobs_created": created_jobs,
-            "techs_total": len(list_techs(conn)),
-            "jobs_total": len(list_jobs(conn))}
+    # Keep the generated batch and its events together across nested intakes.
+    with _dispatch_intake(conn):
+        created_techs = sum(
+            1 for t in tech_dicts
+            if not create_tech(conn, t, actor=actor)["replayed"])
+        created_jobs = sum(
+            1 for j in job_dicts
+            if not create_job(conn, j, actor=actor)["replayed"])
+        return {"seed": seed, "techs_created": created_techs,
+                "jobs_created": created_jobs,
+                "techs_total": len(list_techs(conn)),
+                "jobs_total": len(list_jobs(conn))}
