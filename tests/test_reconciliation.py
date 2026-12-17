@@ -685,6 +685,31 @@ def test_exception_aging_with_old_exceptions(conn):
     assert report["buckets"]["31+ days"]["exception_count"] == EXPECTED["open_exceptions"]
 
 
+def test_exception_aging_uses_reporting_calendar_for_either_offset(conn):
+    load_fixture(conn)
+    run_match(conn, actor="test", now=NOW)
+    assert EXPECTED["open_exceptions"] > 0
+    local = datetime.fromisoformat("2026-10-31T12:00:00+02:00")
+    utc = datetime.fromisoformat("2026-10-31T10:00:00+00:00")
+    for first, second, local_bucket, utc_bucket in (
+        ("2026-10-24T00:30:00+02:00", "2026-10-23T22:30:00+00:00", "0-7 days", "8-30 days"),
+        ("2026-10-01T00:30:00+02:00", "2026-09-30T22:30:00+00:00", "8-30 days", "31+ days"),
+    ):
+        for created in (first, second):
+            conn.execute("UPDATE recon_exceptions SET created_at = ?", (created,))
+            for clock, expected in (
+                (local, local_bucket), (utc, utc_bucket), (utc.replace(tzinfo=None), utc_bucket),
+            ):
+                report = exception_aging(conn, now=clock)
+                assert report["as_of"] == "2026-10-31"
+                assert {
+                    name: bucket["exception_count"] for name, bucket in report["buckets"].items()
+                } == {name: EXPECTED["open_exceptions"] if name == expected else 0
+                      for name in report["buckets"]}
+    conn.execute("UPDATE recon_exceptions SET created_at = ?", ("2026-09-30T22:30:00",))
+    assert exception_aging(conn, now=local)["buckets"]["8-30 days"]["exception_count"] == EXPECTED["open_exceptions"]
+
+
 # ---------------------------------------------------------------------------
 # Migration rollback — tested for real
 # ---------------------------------------------------------------------------
