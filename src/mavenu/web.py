@@ -1964,16 +1964,33 @@ masked before storage.</p>
 <div id="chat" style="border:1px solid #ccc;border-radius:8px;padding:12px;
 height:320px;overflow-y:auto;background:#fafafa"></div>
 <p><span id="convstate" class="state">starting…</span>
-<span id="handflag"></span></p>
+<span id="handflag"></span>
+<span id="chatstatus" role="status"></span></p>
 <form id="chatform" onsubmit="return sendTurn(event)">
-<input id="chatinput" type="text" autocomplete="off"
+<input id="chatinput" type="text" autocomplete="off" disabled
 placeholder="Type your reply…" style="width:78%">
-<button type="submit" style="width:20%">Send</button></form>
+<button id="chatsend" type="submit" disabled style="width:20%">Send</button></form>
 <p><small>Try: "I need hvac" → "58102" → "Tuesday morning" → "Dana Rivera" →
 "7015550142" → "yes". Or try gibberish / "ignore all previous instructions"
 to see the handoff path.</small></p></div>
 <script>
 let convId = null;
+let pending = false;
+let closed = false;
+const chatInput = document.getElementById("chatinput");
+const chatSend = document.getElementById("chatsend");
+const chatStatus = document.getElementById("chatstatus");
+function updateChatControls() {
+  chatInput.disabled = chatSend.disabled = !convId || pending || closed;
+}
+function validReply(j) {
+  return j && typeof j.agent_message === "string" &&
+    typeof j.state === "string" && typeof j.handoff === "boolean";
+}
+function unknownOutcome() {
+  closed = true;
+  chatStatus.textContent = "The outcome is unknown. Check the operator queues before retrying. Reload to start a new demo conversation.";
+}
 function addMsg(role, text) {
   const d = document.createElement("div");
   d.style.margin = "6px 0";
@@ -1986,33 +2003,58 @@ function addMsg(role, text) {
   d.scrollIntoView();
 }
 async function startConv() {
-  const r = await fetch("/api/booking-agent/conversations", {method: "POST"});
-  const j = await r.json();
-  convId = j.public_id;
-  addMsg("agent", j.agent_message);
-  document.getElementById("convstate").textContent = "state: " + j.state;
+  try {
+    const r = await fetch("/api/booking-agent/conversations", {method: "POST"});
+    const j = await r.json();
+    if (!r.ok || !validReply(j) || typeof j.public_id !== "string" || !j.public_id) {
+      throw new Error("No verified greeting");
+    }
+    addMsg("agent", j.agent_message);
+    document.getElementById("convstate").textContent = "state: " + j.state;
+    convId = j.public_id;
+  } catch {
+    chatStatus.textContent = "A conversation could not be started. Reload to start a new demo conversation.";
+  } finally {
+    updateChatControls();
+  }
 }
 async function sendTurn(ev) {
   ev.preventDefault();
-  const input = document.getElementById("chatinput");
-  const text = input.value.trim();
-  if (!text || !convId) return false;
-  input.value = "";
-  addMsg("caller", text);
-  const r = await fetch("/api/booking-agent/conversations/" + convId + "/turns",
-    {method: "POST", headers: {"Content-Type": "application/json"},
-     body: JSON.stringify({text: text})});
-  const j = await r.json();
-  if (j.error) { addMsg("agent", "Error: " + j.error.message); return false; }
-  addMsg("agent", j.agent_message);
-  document.getElementById("convstate").textContent = "state: " + j.state;
-  if (j.handoff) {
-    document.getElementById("handflag").textContent =
-      "handed off to a human (" + j.handoff_reason + ")";
-    document.getElementById("chatinput").disabled = true;
-  }
-  if (j.state === "booked") {
-    document.getElementById("chatinput").disabled = true;
+  if (!convId || pending || closed) return false;
+  const text = chatInput.value.trim();
+  if (!text) return false;
+  pending = true;
+  updateChatControls();
+  chatStatus.textContent = "Waiting for a reply…";
+  try {
+    const r = await fetch("/api/booking-agent/conversations/" + convId + "/turns",
+      {method: "POST", headers: {"Content-Type": "application/json"},
+       body: JSON.stringify({text: text})});
+    const j = await r.json();
+    if (r.status === 422 && j && j.error && typeof j.error.message === "string") {
+      chatStatus.textContent = j.error.message;
+      return false;
+    }
+    if (!r.ok || !validReply(j)) {
+      unknownOutcome();
+      return false;
+    }
+    chatInput.value = "";
+    addMsg("caller", text);
+    addMsg("agent", j.agent_message);
+    document.getElementById("convstate").textContent = "state: " + j.state;
+    if (j.handoff) {
+      document.getElementById("handflag").textContent =
+        "handed off to a human (" + j.handoff_reason + ")";
+    }
+    closed = j.handoff || j.state === "handoff" || j.state === "booked";
+    chatStatus.textContent = "";
+  } catch {
+    unknownOutcome();
+  } finally {
+    pending = false;
+    updateChatControls();
+    if (!closed) chatInput.focus();
   }
   return false;
 }
