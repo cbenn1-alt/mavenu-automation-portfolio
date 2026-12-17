@@ -1124,3 +1124,21 @@ def test_match_rollback_restores_case_refresh_and_obsolete_open_case(conn):
         run_match(conn, now=NOW + timedelta(days=8))
     assert list(conn.iterdump()) == before
     assert not conn.in_transaction
+
+
+@pytest.mark.parametrize(("ingest", "header", "data", "table", "key"), [
+    (ingest_invoices, "invoice_id,customer,amount,issued_date,due_date",
+     "I\ufeff1,Example,10.25,2026-10-01,2026-10-25", "recon_invoices", "invoice_id"),
+    (ingest_payments, "payment_id,invoice_ref,customer,amount,paid_date,note",
+     "P\ufeff1,I1,Example,10.25,2026-10-10,paid", "recon_payments", "payment_id"),
+])
+def test_csv_accepts_exactly_one_file_bom_without_changing_cells(conn, ingest, header, data, table, key):
+    for invalid in ("\ufeff\ufeff" + header + "\n" + data,
+                    "\ufeff" + header + "," + header.split(",")[0] + "\n" + data,
+                    '\ufeff"' + header + "\n" + data):
+        result = ingest(conn, invalid, now=NOW)
+        assert result["inserted"] == 0 and result["errors"][0]["row"] == 0
+    result = ingest(conn, "\ufeff" + header + "\r\n" + data + "\r\n", now=NOW)
+    assert result["inserted"] == 1 and result["errors"] == []
+    assert tuple(conn.execute(f"SELECT {key}, amount_cents FROM {table}").fetchone()) == (
+        data.split(",")[0], 1025)

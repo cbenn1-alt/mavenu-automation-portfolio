@@ -60,3 +60,7 @@ The browser exception queue defaults to All and can filter by Open,
 Investigating, Resolved or Written off. A selected empty filter is shown
 separately from an empty unfiltered queue. Unsupported filters return 422;
 filtering does not change any case or the JSON API.
+
+Invoice and payment CSV imports accept a single UTF-8 byte-order mark at
+the start of the file. Marks elsewhere are not stripped, and existing
+header, row, and framing validation still apply.
