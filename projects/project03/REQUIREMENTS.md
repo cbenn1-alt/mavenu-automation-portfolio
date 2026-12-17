@@ -19,10 +19,10 @@ Ingest business documents (invoices, receipts, contracts), extract their key fie
 | FR-07 | Confidence threshold **0.80**: fields at/above it are `accepted`; fields below it are `proposed` and require human review | Done |
 | FR-08 | Fields with no matching rule are recorded as `missing` (no value, no confidence, provenance `None`) | Done |
 | FR-09 | Validation rules run over extracted values: amount positive; due date ≥ issued date; invoice number matches `INV-YYYY-NNNN`; receipt date not in the future; payment method in the known set; contract term positive; contract value non-negative | Done |
-| FR-10 | Any validation failure raises a `validation_failed` exception naming the field and rule, and forces the document to `needs_review`. The field keeps the status its confidence earned (accepted at ≥ 0.80); the document cannot become accepted while the exception is open | Done |
+| FR-10 | Any validation failure raises a `validation_failed` exception naming the field and rule, and forces the document to `needs_review`. The field keeps the status its confidence earned (accepted at ≥ 0.80); the document cannot become accepted while the exception is open or investigating | Done |
 | FR-11 | Unparseable documents (no field matches at all) raise an `unparseable_document` exception | Done |
 | FR-12 | Document state machine: `ingested → needs_review | accepted | rejected`; `needs_review → accepted | rejected`; `accepted`/`rejected` are terminal; every transition is recorded in `docintel_doc_events`; whole-document rejection preserves the original state if its audit event cannot be saved | Done |
-| FR-13 | A document becomes `accepted` only when every field is accepted and no open exception blocks it | Done |
+| FR-13 | A document becomes `accepted` only when every field is accepted and no unresolved validation exception blocks it | Done |
 | FR-14 | Human field review: `accept` (proposed → accepted), `correct` (proposed → accepted with a new value, re-validated), `reject` (proposed → rejected); actor stamped; illegal actions return `409` | Done |
 | FR-15 | An accepted field may be corrected **only** when an open `validation_failed` exception flags that field (the lock is real, not cosmetic) | Done |
 | FR-16 | Exception queue reuses the Q05 workflow: `open → investigating → resolved | written_off`, actor stamps, suggested action per kind, event history per exception | Done |

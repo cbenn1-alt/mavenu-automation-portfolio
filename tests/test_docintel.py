@@ -1092,3 +1092,37 @@ def test_report_sections_keep_caller_transaction_open(conn):
     assert conn.in_transaction
     conn.rollback()
     assert extraction_summary(conn)["document_count"] == 0
+
+
+@pytest.mark.parametrize("first_field", ["receipt_date", "payment_method"])
+def test_document_waits_until_all_investigating_validation_cases_are_resolved(conn, first_field):
+    import json
+
+    doc_id = "DOC-DEMO-TWO-VALIDATIONS"
+    docs = [{"doc_id": doc_id, "doc_type": "receipt",
+             "text": "Merchant: Sample Supply\nDate: 2026-11-03\nTotal: $10.00\nPayment Method: crypto\n"}]
+    assert ingest_json(conn, json.dumps(docs), now=NOW)["inserted"] == 1
+    extract_all(conn, now=NOW)
+    doc = get_document(conn, doc_id)
+    assert doc["state"] == "needs_review"
+    assert {f["status"] for f in doc["fields"]} == {"accepted"}
+    cases = {e["field_name"]: e["id"] for e in list_exceptions(conn, kind="validation_failed")}
+    assert cases.keys() == {"receipt_date", "payment_method"}
+    for case in cases.values():
+        transition_exception(conn, case, "investigating", actor="reviewer", now=NOW)
+    assert doc_state(conn, doc_id) == "needs_review"
+
+    first = cases.pop(first_field)
+    last = next(iter(cases.values()))
+    transition_exception(conn, first, "resolved", actor="first-reviewer", now=NOW)
+    assert doc_state(conn, doc_id) == "needs_review"
+    assert not [event for event in doc_history(conn, doc_id) if event["to_state"] == "accepted"]
+
+    transition_exception(conn, last, "resolved", actor="final-reviewer", now=NOW)
+    assert doc_state(conn, doc_id) == "accepted"
+    accepted = [event for event in doc_history(conn, doc_id) if event["to_state"] == "accepted"]
+    assert len(accepted) == 1 and accepted[0]["actor"] == "final-reviewer"
+    for case in (first, last):
+        assert [event["to_state"] for event in exception_history(conn, case)] == [
+            "open", "investigating", "resolved",
+        ]
