@@ -381,7 +381,7 @@ def test_browser_payment_upload_reports_only_same_file_repeat_rows(app, conn, in
     status, _, page = upload(header + other + payment * 3 + (invalid if include_invalid else ""))
     assert status == 200
     assert b"Skipped 2 repeated payment row(s) in this upload." in page
-    assert b'href="/project_q05/exceptions?state=open"' in page
+    assert b'href="/project_q05/exceptions?state=open&amp;kind=duplicate_payment"' in page
     assert (b"1 issue(s); 1 inserted." in page) == include_invalid
     assert all(token not in page for token in (
         b"PRIV-KEY", b"PRIVATE CUSTOMER", b"PRIVATE NOTE", b"PRIVATE REJECTION", b"invalid-amount",
@@ -423,3 +423,47 @@ def test_payment_upload_api_does_not_expose_browser_repeat_count(app):
     result = json.loads(body)
     assert set(result) == {"kind", "inserted", "skipped_idempotent", "sanitized", "errors", "batch"}
     assert result["inserted"] == 10 and result["errors"] == []
+
+
+def test_browser_filter_combines_state_and_kind_in_a_mixed_queue(app, conn):
+    from urllib.parse import urlencode
+
+    load(app)
+    header = "payment_id,invoice_ref,customer,amount,paid_date,note\n"
+    first = "demo-repeat-1,I-1,Example,1.25,2026-10-03,\n"
+    second = "demo-repeat-2,I-1,Example,2.50,2026-10-03,\n"
+    status, _, notice = wsgi_call(
+        app, "POST", "/project_q05/upload",
+        body=urlencode({"kind": "payments", "csv": header + first * 2 + second * 2}).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 200
+    assert b'href="/project_q05/exceptions?state=open&amp;kind=duplicate_payment"' in notice
+    assert b"demo-repeat-1" not in notice and b"demo-repeat-2" not in notice
+    keep, closed = [e for e in reconcile.list_exceptions(conn, kind="duplicate_payment")
+                    if e["ref_public_id"].startswith("demo-repeat-")]
+    reconcile.transition_exception(conn, closed["id"], "investigating", actor="fixture", now=NOW)
+    reconcile.transition_exception(conn, closed["id"], "resolved", actor="fixture", now=NOW)
+    unrelated = next(e for e in reconcile.list_exceptions(conn, state="open")
+                     if e["kind"] != "duplicate_payment")
+
+    page = "/project_q05/exceptions"
+
+    def marker(case):
+        return f'/project_q05/exceptions/{case["id"]}">'.encode()
+
+    before = list(conn.iterdump())
+    status, _, combined = api(app, "GET", page, query="state=open&kind=duplicate_payment")
+    assert status == 200 and marker(keep) in combined
+    assert marker(closed) not in combined and marker(unrelated) not in combined
+    assert b'state=resolved&amp;kind=duplicate_payment' in combined
+    assert b'state=open&amp;kind=unmatched_invoice' in combined
+    default = api(app, "GET", page)[2]
+    assert all(marker(case) in default for case in (keep, closed, unrelated))
+    state_only = api(app, "GET", page, query="state=open")[2]
+    assert marker(keep) in state_only and marker(unrelated) in state_only
+    assert marker(closed) not in state_only
+    for query in ("kind=", "kind=bogus"):
+        status, _, invalid = api(app, "GET", page, query=query)
+        assert status == 422 and b"Choose a valid exception kind." in invalid
+    assert list(conn.iterdump()) == before

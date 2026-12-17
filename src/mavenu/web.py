@@ -2295,7 +2295,7 @@ the agent cannot write a booking on its own.</p>
             err_html = f'<div class="error-list"><ul>{items}</ul></div>'
         duplicate_notice = (
             f'<p role="status">Skipped {duplicate_rows} repeated payment row(s) in this upload. '
-            '<a href="/project_q05/exceptions?state=open">Review open exceptions</a>.</p>'
+            '<a href="/project_q05/exceptions?state=open&amp;kind=duplicate_payment">Review open duplicate payments</a>.</p>'
             if duplicate_rows else ""
         )
         body = f"""
@@ -2406,16 +2406,38 @@ system proposes, never posts.</p>
             return _html(422, "Invalid exception state",
                          '<p>Choose a valid exception state.</p>'
                          '<p><a href="/project_q05/exceptions">Back to all exceptions</a></p>')
+        kinds = {"all": "All kinds", "unmatched_invoice": "Unmatched invoice",
+                 "unmatched_payment": "Unmatched payment", "partial_payment": "Partial payment",
+                 "overpaid_invoice": "Overpaid invoice", "duplicate_payment": "Duplicate payment",
+                 "review_candidate": "Review candidate"}
+        selected_kind = query.get("kind", "all")
+        if selected_kind not in kinds:
+            return _html(422, "Invalid exception kind",
+                         '<p>Choose a valid exception kind.</p>'
+                         '<p><a href="/project_q05/exceptions">Back to all exceptions</a></p>')
+
+        def link(state, kind):
+            suffix = f"&amp;kind={kind}" if kind != "all" else ""
+            return f"/project_q05/exceptions?state={state}{suffix}"
+
         filters = " · ".join(
             f'<strong>{label}</strong>' if state == selected else
-            f'<a href="/project_q05/exceptions?state={state}">{label}</a>'
+            f'<a href="{link(state, selected_kind)}">{label}</a>'
             for state, label in labels.items()
         )
-        empty = ("Queue is empty — ingest CSVs and run the matcher." if selected == "all"
-                 else f"No exceptions match the {labels[selected].lower()} filter.")
+        kind_filters = " · ".join(
+            f'<strong>{label}</strong>' if kind == selected_kind else
+            f'<a href="{link(selected, kind)}">{label}</a>'
+            for kind, label in kinds.items()
+        )
+        empty = ("No exceptions match the selected filters." if selected_kind != "all" else
+                 "Queue is empty — ingest CSVs and run the matcher." if selected == "all" else
+                 f"No exceptions match the {labels[selected].lower()} filter.")
         conn = self._conn()
         try:
-            excs = recon_service.list_exceptions(conn, state=None if selected == "all" else selected)
+            excs = recon_service.list_exceptions(
+                conn, state=None if selected == "all" else selected,
+                kind=None if selected_kind == "all" else selected_kind)
         finally:
             conn.close()
         rows = "".join(
@@ -2430,6 +2452,7 @@ system proposes, never posts.</p>
         body = f"""
 <div class="card"><h2>Q05 — Exception queue</h2>
 <p>Show: {filters}</p>
+<p>Kind: {kind_filters}</p>
 <p>Every exception carries a suggested next action (see the detail view).
 States: <code>open → investigating → resolved | written_off</code> —
 enforced in code; illegal moves are rejected.</p>
