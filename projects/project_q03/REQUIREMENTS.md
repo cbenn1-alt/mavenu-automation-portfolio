@@ -93,3 +93,6 @@ touches from one SQLite snapshot. The read does not commit caller-owned work.
 Replacing a synthetic holdout uses one transaction: deletion and all new
 assignments commit together, and a failed insert restores the former cohort.
 An existing caller transaction still owns the final commit or rollback.
+
+The holdout creation API reports counts from the exact assignments created by
+that request, even if a later request has already replaced the named cohort.

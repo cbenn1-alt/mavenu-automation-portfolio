@@ -198,3 +198,38 @@ def test_html_forms_submit(app):
     assert status == 303 and headers["Location"] == "/project_q03/outbox"
     status, headers, _ = wsgi_call(app, "POST", "/project_q03/outbox/flush")
     assert status == 303
+
+
+def test_holdout_response_counts_its_own_assignments_during_replacement(app, settings, monkeypatch):
+    from mavenu import attribution as attr
+    from mavenu.db import get_connection
+
+    first = _seed_customer(app)
+    second = _seed_customer(app)
+    original = attr.split_holdout
+
+    def interleave(conn, run_name, customer_ids, **options):
+        assignments = original(conn, run_name, customer_ids, **options)
+        writer = get_connection(settings.db_path)
+        try:
+            original(writer, run_name, [first["id"], second["id"]], **options)
+        finally:
+            writer.close()
+        return assignments
+
+    monkeypatch.setattr(attr, "split_holdout", interleave)
+    response = _post(app, "/api/reactivation/holdout", {
+        "run_name": "cohort-response", "holdout_pct": 50,
+        "customer_ids": [first["id"]],
+    })
+    assert response[0] == 200
+    data = _json_body(response)
+    assert [row["customer_id"] for row in data["assignments"]] == [first["id"]]
+    assert data["control"] == sum(row["group"] == "control" for row in data["assignments"])
+    assert data["treated"] + data["control"] == 1
+    reader = get_connection(settings.db_path)
+    try:
+        current = attr.holdout_groups(reader, "cohort-response")
+    finally:
+        reader.close()
+    assert set(current["treated"] + current["control"]) == {first["id"], second["id"]}

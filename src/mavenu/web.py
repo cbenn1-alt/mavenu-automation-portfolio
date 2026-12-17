@@ -10769,13 +10769,13 @@ every flagged customer, its reason, and the events.</p>
                 ids = [c["id"] for c in customers if c.get("segment")]
             assignments = attr_service.split_holdout(
                 conn, run_name, ids, holdout_pct=holdout_pct, actor="api")
-            groups = attr_service.holdout_groups(conn, run_name)
         finally:
             conn.close()
+        control_count = sum(1 for row in assignments if row["group"] == "control")
         return _json(200, {
             "run_name": run_name,
-            "treated": len(groups["treated"]),
-            "control": len(groups["control"]),
+            "treated": len(assignments) - control_count,
+            "control": control_count,
             "assignments": assignments,
         })
 
