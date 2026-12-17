@@ -108,3 +108,7 @@ filters as literal text. The stored run name and API response are unchanged.
 
 Creating a holdout through the browser returns to the report with the complete
 run name in its query string, including spaces and URL-reserved punctuation.
+
+The browser and API reject invalid holdout percentages before replacing any
+cohort. A valid percentage is strictly between 0 and 100; the default remains
+20 when the API field is omitted or the browser percentage is left blank.

@@ -10591,10 +10591,7 @@ measured campaign result.</strong></p>
     def q03_holdout_submit(self, environ):
         data = dict(parse_qsl(self._read_body(environ).decode("utf-8"), keep_blank_values=True))
         run_name = (data.get("run_name") or "demo-holdout-1").strip()
-        try:
-            pct = float(data.get("holdout_pct") or 20) / 100.0
-        except ValueError:
-            pct = 0.20
+        pct = attr_service.holdout_fraction(data.get("holdout_pct") or 20)
         conn = self._conn()
         try:
             customers = rx_service.list_customers(conn, limit=10_000)
@@ -10761,7 +10758,7 @@ every flagged customer, its reason, and the events.</p>
     def api_rx_holdout(self, environ):
         data = self._read_json(environ)
         run_name = str(data.get("run_name") or "").strip()
-        holdout_pct = float(data.get("holdout_pct", 20)) / 100.0
+        holdout_pct = attr_service.holdout_fraction(data.get("holdout_pct", 20))
         conn = self._conn()
         try:
             ids = data.get("customer_ids")
