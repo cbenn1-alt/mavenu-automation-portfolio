@@ -4147,10 +4147,8 @@ merged away: <strong>#{detail['loser_id']}</strong>
         period = (query.get("period") or "").strip()
         conn = self._conn()
         try:
-            periods = kpi_service.list_periods(conn)
-            if not period and periods:
-                period = periods[0]
-            values = kpi_service.dashboard_values(conn, period) if period else []
+            periods, period, values = kpi_service.dashboard_snapshot(
+                conn, period, default_latest=True)
             locations = kpi_service.list_locations(conn)
             alerts = kpi_service.list_alerts(conn)
             n_quarantine = conn.execute(
@@ -4336,10 +4334,8 @@ while the good rows still flow.</p>
         period = (query.get("period") or "").strip()
         conn = self._conn()
         try:
-            periods = kpi_service.list_periods(conn)
-            if not period and periods:
-                period = periods[0]
-            values = kpi_service.dashboard_values(conn, period) if period else []
+            periods, period, values = kpi_service.dashboard_snapshot(
+                conn, period, default_latest=True)
         finally:
             conn.close()
         opts = "".join(
@@ -4480,9 +4476,9 @@ and the period is recomputed — every change is logged here with a reason.</p>
         query = dict(parse_qsl(environ.get("QUERY_STRING", "")))
         conn = self._conn()
         try:
-            return _json(200, {"periods": kpi_service.list_periods(conn),
-                               "values": kpi_service.dashboard_values(
-                                   conn, (query.get("period") or "").strip())})
+            periods, _, values = kpi_service.dashboard_snapshot(
+                conn, (query.get("period") or "").strip())
+            return _json(200, {"periods": periods, "values": values})
         finally:
             conn.close()
 

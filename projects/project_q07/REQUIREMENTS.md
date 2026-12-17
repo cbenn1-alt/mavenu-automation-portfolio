@@ -66,3 +66,7 @@ does not commit unrelated caller-owned work.
 
 A KPI drill-down reads the selected value and its source rows from the same
 database snapshot, including while a refresh replaces its lineage.
+
+The browser period picker defaults to the latest available month; the JSON
+dashboard without a period lists available months and no scores. For either
+view, the period options and selected month's scores come from one snapshot.

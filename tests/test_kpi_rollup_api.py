@@ -402,3 +402,44 @@ def test_location_registration_version_conflict_returns_error_without_rename(app
     _, _, body = wsgi_call(app, "GET", "/api/kpi/locations")
     north, = json.loads(body)["locations"]
     assert north["name"] == "North Shop"
+
+
+@pytest.mark.parametrize("path", ["/project_q07", "/project_q07/kpi", "/api/kpi/dashboard"])
+def test_dashboard_period_options_and_scores_share_snapshot(api_seed, conn, monkeypatch, path):
+    kp.ingest_csv(conn, "north", PERIOD, NORTH_CSV, actor="fixture")
+    kp.compute_period_kpis(conn, PERIOD, actor="fixture")
+    next_period = "2026-10"
+    csv_text = (
+        "ticket_id,date,rev_usd,cost_usd,callback_flag,tech_days\n"
+        "T-OCT,2026-10-28,111.00,20.00,0,1\n"
+    )
+    original = kp.dashboard_values
+    added = False
+
+    def values_after_new_month(reader, period):
+        nonlocal added
+        if not added:
+            added = True
+            assert kp.ingest_csv(conn, "north", next_period, csv_text, actor="fixture")["staged"] == 1
+            kp.compute_period_kpis(conn, next_period, actor="fixture")
+        return original(reader, period)
+
+    monkeypatch.setattr(kp, "dashboard_values", values_after_new_month)
+    status, _, before = wsgi_call_qs(api_seed, "GET", path, query=f"period={next_period}")
+    assert status == 200 and added
+    status, _, after = wsgi_call_qs(api_seed, "GET", path, query=f"period={next_period}")
+    assert status == 200
+    status, _, default = wsgi_call_qs(api_seed, "GET", path)
+    assert status == 200
+    if path.startswith("/api"):
+        assert json.loads(before) == {"periods": [PERIOD], "values": []}
+        result = json.loads(after)
+        assert result["periods"] == [next_period, PERIOD]
+        assert result["values"] and {v["period"] for v in result["values"]} == {next_period}
+        assert json.loads(default) == {"periods": [next_period, PERIOD], "values": []}
+    else:
+        assert b'<option value="2026-10"' not in before and b">111.00</td>" not in before
+        assert b'<option value="2026-10" selected>' in after and b">111.00</td>" in after
+        assert b'<option value="2026-10" selected>' in default and b">111.00</td>" in default
+        _, _, explicit_old = wsgi_call_qs(api_seed, "GET", path, query=f"period={PERIOD}")
+        assert b'<option value="2026-09" selected>' in explicit_old and b">111.00</td>" not in explicit_old
