@@ -10140,6 +10140,10 @@ and <code>GET /api/cadence/rules</code>.</p></div>"""
     def q02_action_form(self, public_id: str, environ: dict):
         data = dict(parse_qsl(self._read_body(environ).decode("utf-8"), keep_blank_values=True))
         action = data.get("action", "")
+        if action not in ("transition", "unsubscribe"):
+            return _html(400, "Action failed",
+                         '<p class="errors">Choose a valid estimate action.</p>'
+                         f'<p><a href="/project_q02/estimates/{html.escape(public_id)}">Back</a></p>')
         actor = data.get("actor", "agent") or "agent"
         conn = self._conn()
         try:

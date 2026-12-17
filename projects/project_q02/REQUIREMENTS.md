@@ -165,3 +165,7 @@ share that snapshot. The JSON fields, ordering, and row limits are unchanged.
 
 Repeating an estimate opt-out leaves the existing stop in place without
 recording another opt-out event or changing the estimate timestamp.
+
+Browser lifecycle forms require an explicit `transition` or `unsubscribe`
+action. A missing, blank, or unsupported action returns 400 without changing
+the estimate or audit history. JSON transition and opt-out routes are unchanged.

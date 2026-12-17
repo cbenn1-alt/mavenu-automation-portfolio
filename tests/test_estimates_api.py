@@ -577,3 +577,28 @@ def test_estimate_opt_out_replay_across_browser_and_json_keeps_single_audit(app,
     assert status == 200
     assert json.loads(body) == {"public_id": pid, "unsubscribed": 1}
     assert json.loads(api(app, "GET", json_path)[2]) == before
+
+
+@pytest.mark.parametrize("bad_action", [None, "", "save"])
+def test_q02_browser_rejects_implicit_lifecycle_action_without_mutation(app, settings, bad_action):
+    pid = create_sent(app, settings, days_ago=1)["public_id"]
+    browser_path = f"/project_q02/estimates/{pid}"
+    json_path = f"/api/estimates/{pid}"
+    before = json.loads(api(app, "GET", json_path)[2])
+
+    def submit(data):
+        return wsgi_call(app, "POST", browser_path, body=urlencode(data).encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    form = {"to_state": "accepted", "actor": "demo operator"}
+    if bad_action is not None:
+        form["action"] = bad_action
+    status, _, page = submit(form)
+    assert status == 400 and b"Choose a valid estimate action." in page
+    assert json.loads(api(app, "GET", json_path)[2]) == before
+
+    form["action"] = "transition"
+    assert submit(form)[0] == 303
+    after = json.loads(api(app, "GET", json_path)[2])
+    assert after["state"] == "accepted"
+    assert [e["event_type"] for e in after["events"][len(before["events"]):]] == ["estimate.accepted"]
