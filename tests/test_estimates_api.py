@@ -504,3 +504,32 @@ def test_q02_browser_decline_reason_requires_an_explicit_choice(app, settings):
     result = json.loads(api(app, "GET", detail_path)[2])
     assert result["state"] == "declined"
     assert result["decline_reason"] == "timing"
+
+
+def test_q02_create_validation_preserves_submitted_trade_and_draft(app):
+    path = "/project_q02/estimates"
+    draft = {"customer_name": "West & East", "service": "roofing", "estimator": "Rosa",
+             "notes": "Front porch & garage", "amount": "12.345"}
+
+    def submit():
+        return wsgi_call(app, "POST", path, body=urlencode(draft).encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    status, _, page = submit()
+    assert status == 422
+    assert b'<option value="roofing" selected>' in page
+    assert b'value="West &amp; East"' in page
+    assert b'value="Rosa"' in page
+    assert b'value="12.345"' in page
+    assert b'Front porch &amp; garage</textarea>' in page
+    assert b'No estimates yet.' in page
+
+    draft["amount"] = "12.34"
+    status, headers, _ = submit()
+    assert status == 303
+    pid = headers["Location"].rsplit("/", 1)[-1]
+    status, _, payload = api(app, "GET", f"/api/estimates/{pid}")
+    assert status == 200
+    estimate = json.loads(payload)
+    assert estimate["service_type"] == "roofing"
+    assert estimate["amount_cents"] == 1234
