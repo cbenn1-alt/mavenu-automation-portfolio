@@ -129,3 +129,7 @@ The chat page stops waiting after 15 seconds for the greeting or a turn,
 including the response body. A timed-out turn follows the same unconfirmed
 outcome path and is never automatically retried. Stopping the browser wait
 does not cancel or roll back server-side work.
+
+The same 15-second wait applies to the browser Claim and Resolve controls,
+including a successful response body. If the result cannot be confirmed, refresh
+the queue before acting; the page never retries automatically.

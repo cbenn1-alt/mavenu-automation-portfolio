@@ -1951,6 +1951,19 @@ honored as a hard constraint by the next solve.</p></div>
         return _json(200, {"version": version, "categories": terms})
 
     # ---- Q04: conversational booking agent ----------------------------------
+    _Q04_REQUEST_SCRIPT = """
+async function q04Request(url, options, readBody = () => true) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(url, {...options, signal: controller.signal});
+    return [response, readBody(response) ? await response.json() : null];
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+"""
+
     def q04_page(self):
         body = """
 <div class="card"><h2>Q04 — Conversational Booking Agent (scripted demo)</h2>
@@ -1973,7 +1986,7 @@ placeholder="Type your reply…" style="width:78%">
 <p><small>Try: "I need hvac" → "58102" → "Tuesday morning" → "Dana Rivera" →
 "7015550142" → "yes". Or try gibberish / "ignore all previous instructions"
 to see the handoff path.</small></p></div>
-<script>
+<script>""" + self._Q04_REQUEST_SCRIPT + """
 let convId = null;
 let pending = false;
 let closed = false;
@@ -2002,19 +2015,9 @@ function addMsg(role, text) {
   document.getElementById("chat").appendChild(d);
   d.scrollIntoView();
 }
-async function chatRequest(url, options) {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 15000);
-  try {
-    const response = await fetch(url, {...options, signal: controller.signal});
-    return [response, await response.json()];
-  } finally {
-    clearTimeout(timeout);
-  }
-}
 async function startConv() {
   try {
-    const [r, j] = await chatRequest("/api/booking-agent/conversations", {method: "POST"});
+    const [r, j] = await q04Request("/api/booking-agent/conversations", {method: "POST"});
     if (!r.ok || !validReply(j) || typeof j.public_id !== "string" || !j.public_id) {
       throw new Error("No verified greeting");
     }
@@ -2036,7 +2039,7 @@ async function sendTurn(ev) {
   updateChatControls();
   chatStatus.textContent = "Waiting for a reply…";
   try {
-    const [r, j] = await chatRequest("/api/booking-agent/conversations/" + convId + "/turns",
+    const [r, j] = await q04Request("/api/booking-agent/conversations/" + convId + "/turns",
       {method: "POST", headers: {"Content-Type": "application/json"},
        body: JSON.stringify({text: text})});
     if (r.status === 422 && j && j.error && typeof j.error.message === "string") {
@@ -2112,7 +2115,7 @@ Actions use the status shown when you opened this page. Refresh to see later cha
 <table id="q04-handoff-queue"><tr><th>ID</th><th>Conversation</th><th>Reason</th><th>Status</th><th>Created</th><th>Action</th></tr>
 {rows}</table></div>"""
         body += """
-<script>
+<script>""" + self._Q04_REQUEST_SCRIPT + """
 async function updateHandoff(button) {
   if (button.disabled) return;
   button.disabled = true;
@@ -2120,17 +2123,16 @@ async function updateHandoff(button) {
   const {handoffId, expectedStatus, nextStatus} = button.dataset;
   note.textContent = "Saving…";
   try {
-    const response = await fetch("/api/booking-agent/handoffs/" + handoffId, {
+    const [response, saved] = await q04Request("/api/booking-agent/handoffs/" + handoffId, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({status: nextStatus, expected_status: expectedStatus})
-    });
+    }, response => response.status === 200);
     if (response.status === 409) {
       note.textContent = "Status changed since this page loaded. Refresh before acting.";
       return;
     }
     if (response.status === 200) {
-      const saved = await response.json();
       if (saved && saved.id === Number(handoffId) && saved.status === nextStatus) {
         note.textContent = "Saved. Refresh to update this view.";
         return;
