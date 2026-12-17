@@ -146,3 +146,8 @@ transcript entry count, not ZIP/contact values or transcript text.
 Terminal handoff tells callers that no booking was confirmed in the demo,
 no staff were contacted, and they can contact the business directly. The
 synthetic operator queue retains its masked package and reason.
+
+A changed handoff status records the handoff ID, prior and new status, and
+UTC time in the same transaction. Repeated same-state operations and stale
+requests add no event. The event does not claim a staff identity or retain
+contact details, and no prior transitions are invented for legacy rows.

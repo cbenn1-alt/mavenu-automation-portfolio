@@ -519,3 +519,49 @@ def test_demo_handoff_disclaims_outreach_without_changing_queue_contract(app):
                  {"text": "hello?"})[0] == 409
     status, _, page = _get(app, "/project_q04")
     assert status == 200 and b"handoff recorded in the demo" in page
+
+
+def test_handoff_status_audit_records_only_committed_state_changes(app, conn):
+    from datetime import datetime, timezone
+    import sqlite3
+    import pytest
+    from mavenu import booking_agent as ba
+
+    pid = _start(app)["public_id"]
+    assert _post(app, f"/api/booking-agent/conversations/{pid}/turns",
+                 {"text": "gibberish xyz"})[0] == 200
+    queue = "/api/booking-agent/handoffs"
+    hid = json.loads(_get(app, queue)[2])["handoffs"][0]["id"]
+    path = f"{queue}/{hid}"
+
+    def evidence():
+        return [tuple(row) for row in conn.execute(
+            "SELECT handoff_id, from_status, to_status, created_at "
+            "FROM booking_handoff_status_events ORDER BY id")]
+
+    assert _post(app, path, {"status": "claimed", "expected_status": "open"})[0] == 200
+    first, = evidence()
+    assert first[:3] == (hid, "open", "claimed")
+    assert datetime.fromisoformat(first[3]).tzinfo == timezone.utc
+    assert _post(app, path, {"status": "claimed", "expected_status": "claimed"})[0] == 200
+    assert _post(app, path, {"status": "resolved", "expected_status": "open"})[0] == 409
+    assert evidence() == [first]
+
+    conn.execute("CREATE TABLE caller_handoff_work (note TEXT)")
+    conn.execute("BEGIN")
+    conn.execute("INSERT INTO caller_handoff_work VALUES ('synthetic work')")
+    conn.execute("""
+        CREATE TEMP TRIGGER fail_handoff_audit BEFORE INSERT ON booking_handoff_status_events
+        BEGIN SELECT RAISE(ABORT, 'handoff audit failed'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="handoff audit failed"):
+        ba.set_handoff_status(conn, hid, "resolved", expected_status="claimed")
+    assert ba.handoff_queue(conn, status="claimed")[0]["id"] == hid
+    assert evidence() == [first]
+    assert conn.in_transaction and conn.execute("SELECT COUNT(*) FROM caller_handoff_work").fetchone()[0] == 1
+    conn.execute("DROP TRIGGER fail_handoff_audit")
+    ba.set_handoff_status(conn, hid, "resolved", expected_status="claimed")
+    assert evidence()[-1][:3] == (hid, "claimed", "resolved")
+    conn.rollback()
+    assert evidence() == [first]
+    assert ba.handoff_queue(conn, status="claimed")[0]["id"] == hid

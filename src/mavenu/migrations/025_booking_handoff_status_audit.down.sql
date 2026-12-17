@@ -1,0 +1,2 @@
+DROP TRIGGER trg_booking_handoff_status_audit;
+DROP TABLE booking_handoff_status_events;
