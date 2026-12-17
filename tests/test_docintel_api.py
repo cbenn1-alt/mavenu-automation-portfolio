@@ -372,3 +372,43 @@ def test_document_detail_keeps_caller_owned_review_uncommitted(app, conn):
     assert conn.in_transaction
     conn.rollback()
     assert service.get_document(conn, "DOC-RCP-002")["state"] == "needs_review"
+
+
+@pytest.mark.parametrize("browser", [False, True])
+def test_extraction_report_pins_summary_backlog_and_aging_during_review(app, conn, monkeypatch, browser):
+    from mavenu import docintel as service
+
+    load(app)
+    path = "/project03/reports" if browser else "/api/docintel/summary"
+    doc_id = "DOC-RCP-002"
+    monkeypatch.setattr(service, "_now_or", lambda now: NOW if now is None else now)
+    status, _, baseline = wsgi_call(app, "GET", path)
+    assert status == 200
+    original = service.exception_aging
+    committed = False
+
+    def age_after_review(reader, **kwargs):
+        nonlocal committed
+        if not committed:
+            committed = True
+            service.review_field(conn, doc_id, "payment_method", "correct", actor="wal-reviewer",
+                                 corrected_value="card", now=NOW)
+        return original(reader, **kwargs)
+
+    monkeypatch.setattr(service, "exception_aging", age_after_review)
+    status, _, before = wsgi_call(app, "GET", path)
+    assert status == 200 and committed and before == baseline
+    status, _, after = wsgi_call(app, "GET", path)
+    assert status == 200 and after != before
+    if browser:
+        assert doc_id.encode() in before and doc_id.encode() not in after
+        assert b"'needs_review': 4" in before and b"'needs_review': 3" in after
+    else:
+        old, new = json.loads(before), json.loads(after)
+        assert new["documents_by_state"]["needs_review"] == old["documents_by_state"]["needs_review"] - 1
+        assert new["exceptions_by_state"]["open"] == old["exceptions_by_state"]["open"] - 1
+        assert doc_id in {row["doc_id"] for row in old["review_backlog"]}
+        assert doc_id not in {row["doc_id"] for row in new["review_backlog"]}
+        def aging_count(report):
+            return sum(bucket["exception_count"] for bucket in report["exception_aging"].values())
+        assert aging_count(new) == aging_count(old) - 1
