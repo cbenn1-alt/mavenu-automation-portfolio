@@ -183,8 +183,9 @@ def ingest_invoices(
 
     Row-level validation: a bad row is recorded in ``errors`` (with its
     1-based data-row number) and never aborts the batch. Re-ingesting an
-    invoice_id already present is an idempotent skip. Inserted rows are
-    recorded in recon_runs.
+    existing invoice ID is an idempotent skip only when the customer,
+    amount, issue date and due date match. Conflicting rows do not
+    overwrite the original. Inserted rows are recorded in recon_runs.
     """
     moment = _now_or(now)
     try:
@@ -255,10 +256,17 @@ def _ingest_invoices(conn, csv_text, actor, now):
             result["errors"].append({"row": lineno, **errors})
             continue
         existing = conn.execute(
-            "SELECT id FROM recon_invoices WHERE invoice_id = ?", (invoice_id,)
+            "SELECT customer, amount_cents, issued_date, due_date "
+            "FROM recon_invoices WHERE invoice_id = ?", (invoice_id,),
         ).fetchone()
-        if existing:
-            result["skipped_idempotent"] += 1
+        if existing is not None:
+            if tuple(existing) == (customer, amount_cents, issued.isoformat(), due.isoformat()):
+                result["skipped_idempotent"] += 1
+            else:
+                result["errors"].append({
+                    "row": lineno,
+                    "invoice_conflict": "Invoice ID already exists with different invoice details; the original was kept.",
+                })
             continue
         conn.execute(
             """

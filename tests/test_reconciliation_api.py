@@ -589,3 +589,22 @@ def test_browser_payment_reimport_explains_conflict_without_echoing_values(app, 
     assert not any(s in page for s in (b"PRIV-ID", b"PRIV-REF", b"PRIV-NAME", b"15000.09", b"PRIV-NOTE"))
     summary = reconcile.reconciliation_summary(conn)
     assert summary["total_paid_cents"] == 1025 and summary["payment_count"] == 1
+
+
+def test_browser_invoice_reimport_explains_conflict_without_echoing_values(app, conn):
+    from urllib.parse import urlencode
+
+    header = "invoice_id,customer,amount,issued_date,due_date\n"
+
+    def upload(row):
+        return wsgi_call(app, "POST", "/project_q05/upload",
+                         body=urlencode({"kind": "invoices", "csv": header + row}).encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    assert upload("PRIV-ID,Example,10.25,2026-10-01,2026-10-31\n")[0] == 303
+    status, _, page = upload("PRIV-ID,PRIV-NAME,15000.09,2026-10-03,2026-11-03\n")
+    assert status == 200 and b"Data record 1 (excluding header)" in page
+    assert b"Invoice ID already exists with different invoice details; the original was kept." in page
+    assert not any(s in page for s in (b"PRIV-ID", b"PRIV-NAME", b"15000.09", b"2026-11-03"))
+    summary = reconcile.reconciliation_summary(conn)
+    assert summary["total_invoiced_cents"] == 1025 and summary["invoice_count"] == 1
