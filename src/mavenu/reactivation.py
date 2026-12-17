@@ -392,27 +392,27 @@ def add_job(
     if errors:
         raise ValidationError(errors)
     now_iso = _now_iso(now)
-    cur = conn.execute(
-        """
-        INSERT INTO reactivation_jobs
-            (customer_id, job_ref, service_type, job_date, amount_cents,
-             booking_source, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (customer_id, job_ref.strip(), service_type, job_date, amount,
-         booking_source, now_iso),
-    )
-    conn.commit()
-    job = dict(
-        conn.execute(
-            "SELECT * FROM reactivation_jobs WHERE id = ?", (cur.lastrowid,)
-        ).fetchone()
-    )
-    _record_event(
-        conn, customer_id, "job.recorded", actor,
-        {"job_ref": job["job_ref"], "booking_source": booking_source},
-        created=now_iso,
-    )
+    caller_transaction = conn.in_transaction
+    with _reactivation_write(conn):
+        cur = conn.execute(
+            """
+            INSERT INTO reactivation_jobs
+                (customer_id, job_ref, service_type, job_date, amount_cents,
+                 booking_source, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (customer_id, job_ref.strip(), service_type, job_date, amount,
+             booking_source, now_iso),
+        )
+        job = dict(
+            conn.execute(
+                "SELECT * FROM reactivation_jobs WHERE id = ?", (cur.lastrowid,)
+            ).fetchone()
+        )
+        detail = {"job_ref": job["job_ref"], "booking_source": booking_source}
+        event_id = _insert_event(conn, customer_id, "job.recorded", actor, detail, now_iso)
+    if not caller_transaction:
+        _print_event(event_id, customer_id, "job.recorded", actor, detail, now_iso)
     return job
 
 

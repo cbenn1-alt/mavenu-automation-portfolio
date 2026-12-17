@@ -702,3 +702,35 @@ def test_scheduler_rolls_back_customer_queue_when_second_audit_fails(conn, monke
     assert rx.outbox(conn) == []
     assert rx.customer_events(conn, customer["id"]) == prior
     assert [r["step_index"] for r in rx.run_winback(conn, now=NOW)["queued"]] == [1, 2]
+
+
+def test_job_and_audit_roll_back_together_without_committing_the_caller(conn, monkeypatch):
+    import sqlite3
+
+    customer = make_customer(conn)
+    cid = customer["id"]
+    events = rx.customer_events(conn, cid)
+
+    def audit_unavailable(*args, **kwargs):
+        raise sqlite3.OperationalError("synthetic job audit unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(rx, "_insert_event", audit_unavailable)
+        with pytest.raises(sqlite3.OperationalError, match="synthetic job audit unavailable"):
+            add_job(conn, cid, "2026-10-01T00:00:00Z", 12501)
+    assert rx.customer_jobs(conn, cid) == []
+    assert rx.customer_events(conn, cid) == events
+    assert not conn.in_transaction
+
+    conn.execute("BEGIN")
+    conn.execute("UPDATE reactivation_customers SET active_job = 1 WHERE id = ?", (cid,))
+    assert add_job(conn, cid, "2026-10-01T00:00:00Z", 12501)["amount_cents"] == 12501
+    assert conn.in_transaction
+    conn.rollback()
+    assert rx.customer_jobs(conn, cid) == []
+    assert rx.customer_events(conn, cid) == events
+    assert not rx.get_customer(conn, cid)["active_job"]
+
+    assert add_job(conn, cid, "2026-10-01T00:00:00Z", 12501)["amount_cents"] == 12501
+    assert len(rx.customer_jobs(conn, cid)) == 1
+    assert [row["event_type"] for row in rx.customer_events(conn, cid)].count("job.recorded") == 1
