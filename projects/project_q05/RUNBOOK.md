@@ -36,7 +36,11 @@ For the copy-paste walkthrough and expected totals, see [the demo](DEMO.md).
    The browser shows validation feedback or opens the exception queue
    on an ordinary successful upload. When a payment repeats within the
    same file, the browser shows a repeat count and links to the open
-   duplicate-payment queue. The API returns structured import counts.
+   duplicate-payment queue. A row that reuses an ID with a changed invoice
+   reference, customer, amount or date is rejected; the original payment and
+   note stay intact. Verify corrections against the source instead of assigning
+   a new ID to force an import. Other valid rows still import. The API returns
+   structured import counts and row issues.
 2. **Match:** press "Run match" (or `POST /api/reconciliation/run-match`).
    The exact pass runs, then the fuzzy pass; the open-exception queue is
    rebuilt idempotently.
