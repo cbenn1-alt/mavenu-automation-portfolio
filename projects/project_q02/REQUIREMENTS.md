@@ -162,3 +162,6 @@ labeled as failures. Storage and JSON continue to use the existing status.
 The browser outbox and JSON outbox endpoint read queue rows and logged attempts
 from one SQLite snapshot. The browser's suppression evidence and active rules
 share that snapshot. The JSON fields, ordering, and row limits are unchanged.
+
+Repeating an estimate opt-out leaves the existing stop in place without
+recording another opt-out event or changing the estimate timestamp.

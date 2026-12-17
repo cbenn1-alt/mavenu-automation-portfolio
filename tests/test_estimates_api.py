@@ -559,3 +559,21 @@ def test_q02_browser_lifecycle_transition_requires_explicit_target(app, settings
     assert after["state"] == "accepted"
     assert len(after["events"]) == len(before["events"]) + 1
     assert after["events"][-1]["event_type"] == "estimate.accepted"
+
+
+def test_estimate_opt_out_replay_across_browser_and_json_keeps_single_audit(app, settings):
+    pid = create_sent(app, settings, days_ago=1)["public_id"]
+    json_path = f"/api/estimates/{pid}"
+    status, _, _ = wsgi_call(
+        app, "POST", f"/project_q02/estimates/{pid}",
+        body=urlencode({"action": "unsubscribe", "actor": "demo operator"}).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 303
+    before = json.loads(api(app, "GET", json_path)[2])
+    assert before["unsubscribed"] == 1
+    assert sum(e["event_type"] == "estimate.unsubscribed" for e in before["events"]) == 1
+    status, _, body = api(app, "POST", f"{json_path}/unsubscribe", {"actor": "demo retry"})
+    assert status == 200
+    assert json.loads(body) == {"public_id": pid, "unsubscribed": 1}
+    assert json.loads(api(app, "GET", json_path)[2]) == before
