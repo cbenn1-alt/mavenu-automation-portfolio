@@ -68,6 +68,15 @@ they need help. The demo does not schedule an appointment in this case.
 4. Open [Bookings](http://localhost:8123/project_q04/bookings) and verify
    no booking was added for the declined conversation.
 
+### When two operators open the same case
+
+Open the **Open** queue in two tabs before claiming the case. Claim it in
+the first tab, then select **Claim** in the second without refreshing. The
+second attempt is rejected because the case already moved; it adds no
+second status move. Refresh and look in **Claimed** or **Resolved** instead
+of retrying from the old view. The same rule applies if both tabs try to
+resolve a claimed case.
+
 ## 4. Other reasons
 
 An unrecognized response such as `asdf qwer zxcv` creates a
