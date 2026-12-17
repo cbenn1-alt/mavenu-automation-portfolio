@@ -495,3 +495,27 @@ def test_handoff_queue_shows_captured_work_context_without_contact_details(app, 
     assert b"Window: Tuesday morning" in page or b"Window: tuesday morning" in page
     assert HAPPY[3].encode() not in page and HAPPY[4].encode() not in page
     assert list(conn.iterdump()) == before
+
+
+def test_demo_handoff_disclaims_outreach_without_changing_queue_contract(app):
+    start = _start(app)
+    assert "won't contact staff" in start["agent_message"]
+    pid = start["public_id"]
+    status, _, body = _post(app, f"/api/booking-agent/conversations/{pid}/turns",
+                            {"text": "gibberish xyz"})
+    assert status == 200
+    turn = json.loads(body)
+    assert turn["state"] == "handoff" and turn["handoff"] is True
+    assert turn["handoff_reason"] == "low_confidence"
+    assert turn["agent_message"] == (
+        "No booking was confirmed in this demo. This conversation is closed, "
+        "and the demo does not call or message staff. Please contact the "
+        "business directly if you need help booking.")
+    claims = json.loads(_get(app, "/api/booking-agent/handoffs")[2])["handoffs"]
+    case, = claims
+    assert case["conversation_public_id"] == pid and case["reason"] == "low_confidence"
+    assert json.loads(_get(app, "/api/booking-agent/bookings")[2])["bookings"] == []
+    assert _post(app, f"/api/booking-agent/conversations/{pid}/turns",
+                 {"text": "hello?"})[0] == 409
+    status, _, page = _get(app, "/project_q04")
+    assert status == 200 and b"handoff recorded in the demo" in page

@@ -407,7 +407,7 @@ class ScriptedDemoPolicy:
 GREETING_TEXT = (
     "Hello! I'm Maven, an automated booking assistant for Demo Home Services. "
     "I can help you schedule a service visit — I'll ask a few quick questions, "
-    "and if I'm ever unsure, I'll connect you with a person right away. "
+    "and if I'm unsure, this demo will stop and won't contact staff. "
     "Which service do you need — HVAC, plumbing, electrical, roofing, or landscaping?"
 )
 
@@ -597,9 +597,9 @@ class DialogueManager:
         confidence: float, extracted: Optional[dict[str, str]] = None,
     ) -> TurnResult:
         message = (
-            "Thanks — I want to make sure this is handled right, so I'm "
-            "connecting you with a person on our team. They'll have our full "
-            f"conversation so far. (Reason noted for our team: {reason}.)"
+            "No booking was confirmed in this demo. This conversation is "
+            "closed, and the demo does not call or message staff. Please "
+            "contact the business directly if you need help booking."
         )
         return TurnResult(
             state=HANDOFF, agent_message=message, confidence=confidence,
