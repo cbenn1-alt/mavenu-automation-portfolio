@@ -2,7 +2,7 @@
 
 All data is synthetic. Amounts are invented; names are fictional stand-ins.
 """
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import sqlite3
 
@@ -1056,3 +1056,71 @@ def test_matching_rerun_reuses_investigating_review_and_preserves_history(conn):
     transition_exception(conn, case_id, "resolved", actor="operator", now=NOW)
     again = run_match(conn, actor="test", now=NOW)
     assert next(row for row in again["decisions"] if row["payment_id"] == payment)["exception_id"] != case_id
+
+
+def test_derived_case_keeps_first_seen_age_and_refreshes_balance(conn):
+    from datetime import timedelta
+    import json
+
+    invoices = "invoice_id,customer,amount,issued_date,due_date\nI1,Fixture,10.00,2026-10-01,2026-10-23\n"
+    assert ingest_invoices(conn, invoices, now=NOW)["inserted"] == 1
+
+    def pay(identifier, amount, moment):
+        payments = (
+            "payment_id,invoice_ref,customer,amount,paid_date,note\n"
+            f"{identifier},I1,Fixture,{amount},2026-10-23,\n"
+        )
+        assert ingest_payments(conn, payments, now=moment)["inserted"] == 1
+
+    def partial():
+        return conn.execute("SELECT * FROM recon_exceptions WHERE kind = 'partial_payment'").fetchone()
+
+    pay("P1", "2.00", NOW)
+    run_match(conn, actor="first", now=NOW)
+    first = partial()
+    history = exception_history(conn, first["id"])
+    assert json.loads(first["detail_json"])["balance_cents"] == 800
+
+    for days, bucket in ((7, "0-7 days"), (8, "8-30 days"), (30, "8-30 days"), (31, "31+ days")):
+        moment = NOW + timedelta(days=days)
+        if days == 8:
+            pay("P2", "3.00", moment)
+        run_match(conn, actor="later", now=moment)
+        case = partial()
+        assert (case["id"], case["created_at"], case["actor"]) == (
+            first["id"], first["created_at"], "first",
+        )
+        assert json.loads(case["detail_json"])["balance_cents"] == (800 if days == 7 else 500)
+        assert case["updated_at"] == (NOW + timedelta(days=0 if days == 7 else 8)).isoformat(timespec="seconds")
+        assert exception_history(conn, case["id"]) == history
+        assert exception_aging(conn, now=moment)["buckets"][bucket]["exception_count"] == 1
+
+    pay("P3", "5.00", NOW + timedelta(days=32))
+    run_match(conn, actor="later", now=NOW + timedelta(days=32))
+    assert partial() is None
+
+
+def test_match_rollback_restores_case_refresh_and_obsolete_open_case(conn):
+    invoices = (
+        "invoice_id,customer,amount,issued_date,due_date\n"
+        "I1,Fixture,10.00,2026-10-01,2026-10-23\n"
+        "I2,Fixture,10.00,2026-10-01,2026-10-23\n"
+    )
+    header = "payment_id,invoice_ref,customer,amount,paid_date,note\n"
+    assert ingest_invoices(conn, invoices, now=NOW)["inserted"] == 2
+    assert ingest_payments(conn, header + "P1,I1,Fixture,2.00,2026-10-23,\n", now=NOW)["inserted"] == 1
+    run_match(conn, now=NOW)
+    assert {row["kind"] for row in list_exceptions(conn)} == {"partial_payment", "unmatched_invoice"}
+    assert ingest_payments(
+        conn, header + "P2,I1,Fixture,3.00,2026-10-23,\nP3,I2,Fixture,10.00,2026-10-23,\n", now=NOW,
+    )["inserted"] == 2
+    before = list(conn.iterdump())
+    conn.execute("""
+        CREATE TEMP TRIGGER block_match_run
+        BEFORE INSERT ON recon_runs WHEN NEW.kind = 'match'
+        BEGIN SELECT RAISE(ABORT, 'deliberate match audit failure'); END
+    """)
+    with pytest.raises(sqlite3.IntegrityError, match="deliberate match audit failure"):
+        run_match(conn, now=NOW + timedelta(days=8))
+    assert list(conn.iterdump()) == before
+    assert not conn.in_transaction

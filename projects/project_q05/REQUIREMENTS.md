@@ -49,3 +49,9 @@ Matching reruns reuse the same open or investigating case for the same
 exception kind and reference, without changing its evidence or event history.
 Terminal cases remain historical. Within-batch duplicate ingest handling is
 unchanged.
+
+When a matching rerun still finds the same open derived condition, the case
+keeps its identifier, creator, creation date, and transition history. Changed
+current facts refresh the evidence, not the case state; obsolete untouched
+derived cases still leave the open queue. Investigating and terminal history
+and separate review and batch-duplicate cases keep their existing policy.

@@ -28,9 +28,9 @@ exceptions carry candidate breakdowns in ``detail_json``, and the run
 summary is appended to ``recon_runs``. Nothing in the matcher uses float
 for money; scores are Decimal quantized to two decimals.
 
-Idempotency: ``run_match`` clears auto-generated OPEN exceptions and
-rebuilds them from current match state, so re-running a match changes
-nothing when nothing changed (tested).
+Idempotency: ``run_match`` reconciles derived open exceptions with current
+match state. Continuing cases retain identity and first-seen evidence; only
+changed facts are refreshed.
 """
 from __future__ import annotations
 
@@ -433,11 +433,9 @@ def rebuild_exceptions(
 ) -> dict[str, int]:
     """Rebuild auto-generated OPEN exceptions from match state.
 
-    Deletes the current OPEN exceptions and regenerates them from scratch.
-    Rows a human has touched (investigating/resolved/written_off) are never
-    deleted or duplicated. review_candidate exceptions (fuzzy-pass analysis)
-    and duplicate_payment exceptions (ingest artifacts) are preserved —
-    they are not pure derivations of match state.
+    Keep continuing derived open cases and remove only obsolete ones.
+    Existing investigating and terminal rows are not edited or deleted.
+    Review candidates and ingest duplicates are not part of this cleanup.
     """
     moment = moment or datetime.now(timezone.utc)
     if moment.tzinfo is None:
@@ -452,10 +450,16 @@ def rebuild_exceptions(
 
 
 def _rebuild_exceptions(conn, moment, actor, events):
-    conn.execute(
-        "DELETE FROM recon_exceptions "
-        "WHERE state = 'open' AND kind NOT IN ('review_candidate', 'duplicate_payment')"
-    )
+    stale_ids = {
+        row["id"] for row in conn.execute(
+            "SELECT id FROM recon_exceptions "
+            "WHERE state = 'open' AND kind NOT IN ('review_candidate', 'duplicate_payment')"
+        )
+    }
+
+    def retain_case(conn, **kwargs):
+        case_id = _upsert_open_exception(conn, refresh_open_evidence=True, **kwargs)
+        stale_ids.discard(case_id)
 
     invoices = {r["id"]: r for r in _invoice_rows(conn)}
     payments = {r["id"]: r for r in _payment_rows(conn)}
@@ -479,7 +483,7 @@ def _rebuild_exceptions(conn, moment, actor, events):
         paid = invoice_paid.get(iid, 0)
         diff = paid - inv["amount_cents"]
         if paid == 0:
-            _upsert_open_exception(
+            retain_case(
                 conn, kind="unmatched_invoice", ref_type="invoice", ref_id=iid,
                 ref_public_id=inv["invoice_id"],
                 detail={"invoice_id": inv["invoice_id"],
@@ -497,7 +501,7 @@ def _rebuild_exceptions(conn, moment, actor, events):
             counts["unmatched_invoice"] += 1
         elif diff < 0:
             balance = -diff
-            _upsert_open_exception(
+            retain_case(
                 conn, kind="partial_payment", ref_type="invoice", ref_id=iid,
                 ref_public_id=inv["invoice_id"],
                 detail={"invoice_id": inv["invoice_id"],
@@ -516,7 +520,7 @@ def _rebuild_exceptions(conn, moment, actor, events):
             )
             counts["partial_payment"] += 1
         elif diff > 0:
-            _upsert_open_exception(
+            retain_case(
                 conn, kind="overpaid_invoice", ref_type="invoice", ref_id=iid,
                 ref_public_id=inv["invoice_id"],
                 detail={"invoice_id": inv["invoice_id"],
@@ -546,7 +550,7 @@ def _rebuild_exceptions(conn, moment, actor, events):
     for pid, pay in payments.items():
         if pid in matched_payment_ids or pay["payment_id"] in review_open:
             continue
-        _upsert_open_exception(
+        retain_case(
             conn, kind="unmatched_payment", ref_type="payment", ref_id=pid,
             ref_public_id=pay["payment_id"],
             detail={"payment_id": pay["payment_id"],
@@ -564,4 +568,5 @@ def _rebuild_exceptions(conn, moment, actor, events):
         )
         counts["unmatched_payment"] += 1
 
+    conn.executemany("DELETE FROM recon_exceptions WHERE id = ?", ((i,) for i in sorted(stale_ids)))
     return counts
