@@ -329,3 +329,27 @@ def test_browser_csv_review_ratings_keep_valid_neighbors_and_prior_rating(app, c
     assert [tuple(row) for row in conn.execute("SELECT external_id, stars FROM reviews ORDER BY id")] == [
         ("existing", 2), ("new-first", 4), ("new-last", None),
     ]
+
+
+def test_draft_form_requires_explicit_decision_and_preserves_pending_audit(app, conn):
+    _post(app, "/api/reviews/ingest", {"events": EVENTS})
+    review_id = conn.execute("SELECT id FROM reviews ORDER BY id LIMIT 1").fetchone()[0]
+    status, _, body = _post(app, f"/api/reviews/{review_id}/draft", {})
+    assert status == 201, body
+    draft_id = json.loads(body)["draft_id"]
+    def submit(decision):
+        return wsgi_call(
+            app, "POST", "/project_q08/drafts/decide",
+            body=f"draft_id={draft_id}&approver=reviewer{decision}".encode(),
+            content_type="application/x-www-form-urlencoded",
+        )
+    for suffix in ("", "&decision=", "&decision=unknown"):
+        status, _, body = submit(suffix)
+        assert status == 422 and b"Choose Approve or Reject." in body
+        assert conn.execute("SELECT status FROM review_drafts WHERE id = ?",
+                            (draft_id,)).fetchone()[0] == "draft"
+        assert conn.execute("SELECT COUNT(*) FROM review_events WHERE event_type = 'draft_decided'").fetchone()[0] == 0
+    assert submit("&decision=reject")[0] == 303
+    assert conn.execute("SELECT status FROM review_drafts WHERE id = ?",
+                        (draft_id,)).fetchone()[0] == "rejected"
+    assert conn.execute("SELECT COUNT(*) FROM review_events WHERE event_type = 'draft_decided'").fetchone()[0] == 1

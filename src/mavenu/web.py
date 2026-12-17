@@ -1491,12 +1491,15 @@ manually.</p></div>
     def q08_draft_decide_submit(self, environ: dict):
         data = dict(parse_qsl(self._read_body(environ).decode("utf-8"),
                               keep_blank_values=True))
+        decision = data.get("decision")
+        if decision not in ("approve", "reject"):
+            return self._q08_error(review_service.ReviewError("Choose Approve or Reject."))
         conn = self._conn()
         try:
             try:
                 review_service.decide_draft(
                     conn, int(data.get("draft_id") or 0),
-                    approve=(data.get("decision") == "approve"),
+                    approve=(decision == "approve"),
                     approver=(data.get("approver") or "web-form").strip() or "web-form")
             except (ValueError, review_service.ReviewError) as exc:
                 return self._q08_error(exc)
