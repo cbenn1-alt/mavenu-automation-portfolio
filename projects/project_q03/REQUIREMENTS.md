@@ -150,3 +150,8 @@ Segment suppression totals and visible rows use the same effective controls
 as the scheduler at one reference time. Complaints outside the configured
 window are not counted as a current block; independent controls still apply.
 Browser segment rows and metrics share a single database snapshot.
+
+A synthetic win-back preview uses the latest job completed at or before the
+run's reference time, comparing UTC instants rather than timestamp spelling.
+Future-dated rows do not supply service or recency text. With no completed
+job, the generic template values are used.

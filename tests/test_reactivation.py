@@ -851,3 +851,25 @@ def test_segment_view_keeps_summary_and_rows_on_one_snapshot(conn, settings, mon
     assert wrote and not conn.in_transaction
     after, rows = rx.segment_detail(conn, now=NOW)
     assert after["total_customers"] == sum(map(len, rows.values())) == 2
+
+
+def test_winback_copy_uses_most_recent_completed_job_at_its_utc_instant(conn):
+    cid = make_customer(conn, name="Synthetic offset fixture")["id"]
+    add_job(conn, cid, "2025-09-30T20:30:00-04:00", 45000, service="plumbing", ref="ACTUAL-LATEST")
+    add_job(conn, cid, "2025-10-01T00:15:00Z", 45000, service="hvac", ref="ACTUAL-OLDER")
+    add_job(conn, cid, "2027-01-01T00:00:00Z", 45000, service="roofing", ref="FUTURE")
+    assert rx.score_customers(conn, now=NOW)[0]["segment"] == "churned"
+    assert len(rx.run_winback(conn, now=NOW)["queued"]) == 1
+    body = rx.outbox(conn, status="queued")[0]["body"]
+    assert "13 months" in body and "last helped with plumbing" in body
+    assert "roofing" not in body and "hvac" not in body
+
+
+def test_winback_copy_without_completed_jobs_uses_generic_context(conn):
+    cid = make_customer(conn, name="Synthetic future fixture")["id"]
+    add_job(conn, cid, "2027-01-01T00:00:00Z", 45000, service="roofing", ref="FUTURE")
+    rx.score_customers(conn, now=NOW)
+    assert len(rx.run_winback(conn, now=NOW)["queued"]) == 1
+    body = rx.outbox(conn, status="queued")[0]["body"]
+    assert "many months" in body and "last helped with home service" in body
+    assert "roofing" not in body

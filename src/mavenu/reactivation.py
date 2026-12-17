@@ -734,11 +734,11 @@ def _queue_customer_touches(
         skipped.append({"public_id": public_id, "reason": "frequency_cap"})
         return
     scored_at = _parse_ts(customer["scored_at"]) if customer.get("scored_at") else now_dt
-    jobs = customer_jobs(conn, customer["id"])
-    last_service = jobs[-1]["service_type"] if jobs else "home service"
+    last = _latest_completed_job(customer_jobs(conn, customer["id"]), now_dt)
+    service, instant = last if last else ("home service", None)
+    recency = (now_dt - instant).total_seconds() / 86400.0 if instant else None
     context = _touch_context(
-        {**customer, "last_service": last_service,
-         "recency_days": _recency_days(customer, jobs, now_dt)},
+        {**customer, "last_service": service, "recency_days": recency},
         now_dt,
     )
     for step in plan:
@@ -794,13 +794,19 @@ def _queue_customer_touches(
         )
 
 
-def _recency_days(
-    customer: Mapping[str, Any], jobs: Sequence[Mapping[str, Any]], now: datetime
-) -> Optional[float]:
-    if not jobs:
-        return None
-    last = max(jobs, key=lambda j: _parse_ts(str(j["job_date"])))
-    return (now - _parse_ts(str(last["job_date"]))).total_seconds() / 86400.0
+def _latest_completed_job(
+    jobs: Sequence[Mapping[str, Any]], now: datetime,
+) -> Optional[tuple[str, datetime]]:
+    latest = None
+    for job in jobs:
+        try:
+            instant = _parse_ts(str(job["job_date"]))
+        except (ValueError, OverflowError):
+            continue
+        key = (instant, job["id"])
+        if instant <= now and (latest is None or key > latest[0]):
+            latest = (key, job["service_type"])
+    return (latest[1], latest[0][0]) if latest is not None else None
 
 
 # ---------------------------------------------------------------------------
