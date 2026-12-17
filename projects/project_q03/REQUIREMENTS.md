@@ -89,3 +89,7 @@ as one returning customer. The results remain synthetic.
 
 The attribution report reads group membership, qualifying bookings and prior
 touches from one SQLite snapshot. The read does not commit caller-owned work.
+
+Replacing a synthetic holdout uses one transaction: deletion and all new
+assignments commit together, and a failed insert restores the former cohort.
+An existing caller transaction still owns the final commit or rollback.

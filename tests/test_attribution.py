@@ -299,3 +299,37 @@ def test_attribution_read_keeps_caller_transaction_open(conn):
     assert conn.in_transaction
     conn.rollback()
     assert attr.attribution_report(conn, run_name, **args)["control"]["total"] == 0
+
+
+def test_holdout_replacement_failure_preserves_original_assignments(conn):
+    import sqlite3
+
+    ids = [_customer(conn, f"Batch fixture {n}")["id"] for n in range(3)]
+    initial = attr.split_holdout(conn, "replacement", ids[:1], now=NOW)
+    assert initial[0]["customer_id"] == ids[0]
+    before = attr.holdout_groups(conn, "replacement")
+    conn.execute(
+        f"""CREATE TEMP TRIGGER synthetic_holdout_failure
+            BEFORE INSERT ON reactivation_holdouts WHEN NEW.customer_id = {ids[2]}
+            BEGIN SELECT RAISE(ABORT, 'synthetic late holdout failure'); END"""
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="synthetic late holdout failure"):
+        attr.split_holdout(conn, "replacement", ids[1:], now=NOW)
+    assert attr.holdout_groups(conn, "replacement") == before
+    assert not conn.in_transaction
+    conn.execute("DROP TRIGGER synthetic_holdout_failure")
+    assert [r["customer_id"] for r in attr.split_holdout(conn, "replacement", ids[1:], now=NOW)] == ids[1:]
+
+
+def test_holdout_replacement_does_not_commit_caller_work(conn):
+    old = _customer(conn, "Original cohort fixture")["id"]
+    new = _customer(conn, "Replacement cohort fixture")["id"]
+    attr.split_holdout(conn, "caller-replace", [old], now=NOW)
+    before = attr.holdout_groups(conn, "caller-replace")
+    conn.execute("BEGIN")
+    conn.execute("UPDATE reactivation_customers SET do_not_contact = 1 WHERE id = ?", (new,))
+    assert attr.split_holdout(conn, "caller-replace", [new], now=NOW)[0]["customer_id"] == new
+    assert conn.in_transaction
+    conn.rollback()
+    assert attr.holdout_groups(conn, "caller-replace") == before
+    assert not rx.get_customer(conn, new)["do_not_contact"]
