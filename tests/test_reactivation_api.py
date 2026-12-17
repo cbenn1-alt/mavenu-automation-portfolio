@@ -415,3 +415,23 @@ def test_customer_detail_keeps_caller_transaction_open(app):
         assert len(rx.customer_detail(conn, customer["public_id"])["jobs"]) == 1
     finally:
         conn.close()
+
+
+def test_job_requires_text_reference_and_representable_timestamp_before_writes(app):
+    customer = _seed_customer(app)
+    path = f"/api/reactivation/customers/{customer['public_id']}"
+    before = _get(app, path)
+    valid = {"job_ref": "   JOB-TEXT  ", "service_type": "hvac",
+             "job_date": "2026-10-20T12:00:00-04:00", "amount_cents": 55001}
+    for field, value in [
+        ("job_ref", 42), ("job_ref", []), ("job_ref", "   "),
+        ("job_date", 42), ("job_date", "not a date"),
+        ("job_date", "0001-01-01T00:00:00+14:00"),
+    ]:
+        status, _, body = _post(app, path + "/jobs", {**valid, field: value})
+        assert status == 422 and field.encode() in body
+        assert _get(app, path) == before
+    status, _, body = _post(app, path + "/jobs", valid)
+    assert status == 201
+    assert json.loads(body)["job_ref"] == "JOB-TEXT"
+    assert json.loads(body)["job_date"] == valid["job_date"]
