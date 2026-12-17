@@ -112,3 +112,8 @@ run name in its query string, including spaces and URL-reserved punctuation.
 The browser and API reject invalid holdout percentages before replacing any
 cohort. A valid percentage is strictly between 0 and 100; the default remains
 20 when the API field is omitted or the browser percentage is left blank.
+
+A holdout requires a nonblank run name after trimming. The API accepts an
+explicit list of positive integer customer IDs, or uses the scored cohort
+if IDs are omitted. Duplicate IDs do not create duplicate assignments;
+well-formed unknown IDs are skipped. Validation happens before replacement.

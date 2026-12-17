@@ -319,3 +319,31 @@ def test_holdout_rejects_invalid_percentages_without_replacing_existing_cohort(a
             assert attr.holdout_groups(reader, run_name) == initial
     finally:
         reader.close()
+
+
+def test_holdout_validation_keeps_saved_cohort_and_reports_bad_fields(app):
+    customer = _seed_customer(app)
+    saved = "saved-cohort"
+    base = {"run_name": saved, "customer_ids": [customer["id"], customer["id"], 999]}
+    status, _, body = _post(app, "/api/reactivation/holdout", base)
+    assert status == 200
+    assert [row["customer_id"] for row in json.loads(body)["assignments"]] == [customer["id"]]
+    for bad in ("1", {"id": 1}, [False], [0], [-1], [1.0], ["1"], [2**63]):
+        status, _, body = _post(app, "/api/reactivation/holdout", {**base, "customer_ids": bad})
+        assert status == 422 and b"customer_ids" in body
+    for bad in (None, False, 17, "", "   "):
+        status, _, body = _post(app, "/api/reactivation/holdout", {**base, "run_name": bad})
+        assert status == 422 and b"run_name" in body
+    status, _, body = wsgi_call(
+        app, "POST", "/project_q03/holdout",
+        urlencode({"run_name": "   ", "holdout_pct": "50"}).encode(),
+        content_type="application/x-www-form-urlencoded",
+    )
+    assert status == 422 and b"run_name" in body
+    status, _, body = _get_qs(app, "/api/reactivation/attribution", {
+        "run_name": saved, "window_start": "2026-10-01T00:00:00Z",
+        "window_end": "2026-10-31T23:59:59Z",
+    })
+    assert status == 200
+    report = json.loads(body)
+    assert report["treated"]["total"] + report["control"]["total"] == 1
