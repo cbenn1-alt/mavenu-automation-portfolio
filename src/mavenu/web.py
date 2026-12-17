@@ -9793,6 +9793,7 @@ with an optional <code>Idempotency-Key</code> header. See
         outcome_form = (
             f"""<form method="post" action="/project_q01/calls/{call['public_id']}">
 <input type="hidden" name="action" value="outcome">
+<input type="hidden" name="expected_state" value="{call['state']}">
 <label>Log outcome <select name="to_state" required><option value="" selected>Choose an outcome</option>{trans_opts}</select></label>
 <label>Your name <input name="actor" value="agent"></label>
 <p><button type="submit">Log outcome</button></p></form>"""
@@ -9841,7 +9842,12 @@ with an optional <code>Idempotency-Key</code> header. See
                 if action == "claim":
                     mc_service.claim_call(conn, public_id, data.get("assignee", ""), f"agent:{actor}")
                 else:
-                    mc_service.log_outcome(conn, public_id, data.get("to_state", ""), f"agent:{actor}")
+                    mc_service.log_outcome(conn, public_id, data.get("to_state", ""), f"agent:{actor}",
+                                           expected_state=data.get("expected_state"))
+            except mc_service.CallbackStateChanged as exc:
+                return _html(409, "Call state changed",
+                             f'<p>{html.escape(str(exc))}</p>'
+                             f'<p><a href="/project_q01/calls/{html.escape(public_id)}">Refresh call</a></p>')
             except Exception as exc:
                 conn.close()
                 return _html(400, "Action failed",

@@ -584,3 +584,37 @@ def test_browser_call_action_requires_explicit_intent(app, action_prefix):
     assert attempted["state"] == "attempted" and attempted["assigned_to"] == "Alex"
     assert [e["event_type"] for e in attempted["events"][len(claimed["events"]):]] == ["call.attempted"]
     assert attempted["events"][-1]["actor"] == "agent:operator"
+
+
+def test_browser_outcome_rejects_stale_state_for_otherwise_valid_close(app):
+    status, _, _ = json_call(app, "POST", "/api/missed-calls",
+                             {"timestamp": "2026-10-23T10:00:00", "caller_id": "7015550142"})
+    assert status == 201
+    page = "/project_q01/calls/MC-000001"
+    api_path = "/api/missed-calls/MC-000001"
+
+    def call():
+        return json.loads(json_call(app, "GET", api_path)[2])
+
+    def close(expected):
+        form = f"action=outcome&to_state=lost&actor=operator&expected_state={expected}"
+        return wsgi_call(app, "POST", page, body=form.encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    assert b'name="expected_state" value="pending"' in wsgi_call(app, "GET", page)[2]
+    status, _, _ = json_call(app, "POST", api_path + "/outcome",
+                             {"to_state": "attempted", "actor": "other operator"})
+    assert status == 200
+    attempted = call()
+    assert attempted["state"] == "attempted"
+    status, _, body = close("pending")
+    assert status == 409 and b"Refresh call" in body
+    assert call() == attempted
+
+    assert b'name="expected_state" value="attempted"' in wsgi_call(app, "GET", page)[2]
+    assert close("attempted")[0] == 303
+    lost = call()
+    assert lost["state"] == "lost"
+    event, = lost["events"][len(attempted["events"]):]
+    assert (event["event_type"], event["actor"], event["from_state"], event["to_state"]) == (
+        "call.lost", "agent:operator", "attempted", "lost")

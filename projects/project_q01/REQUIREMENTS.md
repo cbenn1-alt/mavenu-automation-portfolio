@@ -120,3 +120,9 @@ evidence. No live telephony is involved.
 Browser call forms require an explicit `claim` or `outcome` action. Missing,
 blank, or unsupported actions return 400 without changing the call or audit
 history. The JSON claim and outcome routes are unchanged.
+
+Generated browser outcome forms check their displayed call state against the
+current state before applying the action. A stale state returns 409 and asks
+the operator to refresh without adding an outcome or audit event. The claim
+action, older forms without an expected state, and JSON routes retain their
+existing behavior.
