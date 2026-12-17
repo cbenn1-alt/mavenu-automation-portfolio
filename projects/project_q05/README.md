@@ -80,3 +80,7 @@ every total line by line.
 The browser exception queue can combine state and kind filters. A repeated
 payment notice links directly to open duplicate-payment cases; other cases
 are excluded from that view. The unfiltered queue remains the default.
+
+Opening a case from a filtered browser queue keeps its state and kind
+filters on the detail view, including after a transition. Back to queue
+returns to those filters; a moved case may no longer match them.
