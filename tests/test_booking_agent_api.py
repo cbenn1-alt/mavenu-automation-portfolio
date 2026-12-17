@@ -130,3 +130,36 @@ def test_pages_render(app):
     assert "SYNTHETIC DEMO DATA" in body.decode("utf-8")
     # nav links present
     assert "/project_q04/handoffs" in body.decode("utf-8")
+
+
+def test_booking_operator_table_displays_adapter_labels_as_literal_text(app):
+    ref = 'N & S <July> "42"'
+    adapter_name = "North & South <Desk>"
+    display = 'Tuesday 10:00 AM & "North" <Local>'
+
+    class FixtureAdapter:
+        name = adapter_name
+
+        def get_availability(self, window_hint):
+            return [{"slot_id": "synthetic-slot", "when": display}]
+
+        def create_booking(self, payload):
+            return ref
+
+    app.q04_booking_adapter = FixtureAdapter()
+    pid = _start(app)["public_id"]
+    for msg in HAPPY:
+        status, _, body = _post(app, f"/api/booking-agent/conversations/{pid}/turns", {"text": msg})
+        assert status == 200, body
+    assert json.loads(body)["state"] == "booked"
+    status, _, body = _get(app, "/project_q04/bookings")
+    assert status == 200
+    assert b'N &amp; S &lt;July&gt; &quot;42&quot;' in body
+    assert b'North &amp; South &lt;Desk&gt;' in body
+    assert b'Tuesday 10:00 AM &amp; &quot;North&quot; &lt;Local&gt;' in body
+    status, _, body = _get(app, "/api/booking-agent/bookings")
+    booking = json.loads(body)["bookings"][0]
+    assert status == 200
+    assert (booking["booking_ref"], booking["adapter_name"], booking["slot_when"]) == (
+        ref, adapter_name, display,
+    )

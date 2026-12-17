@@ -92,3 +92,7 @@ succeed or roll back together; the reference format is unchanged.
 Real telephony, real scheduling-provider integration, multi-language
 support, a trained model behind the policy seam, authenticated multi-user
 access, scheduled execution (conversations are API-triggered).
+
+The browser's operator bookings table displays adapter labels, references
+and confirmed slot text literally. Database values and JSON responses retain
+their original text; the booking confirmation rules do not change.
