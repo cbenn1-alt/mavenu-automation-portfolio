@@ -311,3 +311,30 @@ def test_browser_exception_queue_filters_active_and_terminal_cases_without_mutat
     status, _, invalid = api(app, "GET", page, query="state=paused")
     assert status == 422 and b"Choose a valid exception state." in invalid
     assert list(conn.iterdump()) == before
+
+
+def test_browser_csv_upload_reports_bounded_safe_details_and_keeps_valid_row(app):
+    from urllib.parse import urlencode
+
+    for kind, header, valid, invalid, safe in (
+        ("invoices", "invoice_id,customer,amount,issued_date,due_date",
+         "I1,Synthetic Customer,10.00,2026-10-01,2026-10-03",
+         "I2,PRIVATE CUSTOMER,BAD-AMOUNT,2026-10-01,BAD-DATE", b"due date"),
+        ("payments", "payment_id,invoice_ref,customer,amount,paid_date,note",
+         "P1,I1,Synthetic Customer,10.00,2026-10-03,",
+         "P2,I1,PRIVATE CUSTOMER,BAD-AMOUNT,BAD-DATE,", b"payment date"),
+    ):
+        def upload(csv):
+            return wsgi_call(app, "POST", "/project_q05/upload",
+                             body=urlencode({"kind": kind, "csv": csv}).encode(),
+                             content_type="application/x-www-form-urlencoded")
+
+        status, _, page = upload("\n".join([header, invalid, valid] + [invalid] * 11))
+        assert status == 200
+        assert b"Data record 1 (excluding header)" in page and b"12 issue(s); 1 inserted." in page
+        assert b"2 additional issue(s) not shown." in page
+        assert safe in page and b"currency amount" in page
+        assert b"PRIVATE CUSTOMER" not in page and b"BAD-AMOUNT" not in page and b"BAD-DATE" not in page
+        status, _, page = upload(header + ",PRIVATE HEADER,PRIVATE HEADER\n")
+        assert status == 200 and b"Use each header name only once." in page
+        assert b"PRIVATE HEADER" not in page

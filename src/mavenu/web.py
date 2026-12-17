@@ -2348,8 +2348,34 @@ system proposes, never posts.</p>
         finally:
             conn.close()
         if result["errors"]:
-            return self.q05_upload_page(errors={"rows": f"{len(result['errors'])} row(s) rejected; "
-                                                         f"{result['inserted']} inserted."})
+            reasons = {
+                "invoice_id": "Provide an invoice ID.",
+                "payment_id": "Provide a payment ID.",
+                "customer": "Provide a customer.",
+                "amount": "Enter a nonnegative currency amount with at most two decimal places (for example, 10.25).",
+                "issued_date": "Use a valid YYYY-MM-DD issue date.",
+                "due_date": "Use a valid YYYY-MM-DD due date on or after the issue date.",
+                "paid_date": "Use a valid YYYY-MM-DD payment date.",
+                "columns": "Remove cells beyond the number of CSV headers.",
+            }
+            errors = result["errors"]
+            notices = {"Summary": f"{len(errors)} issue(s); {result['inserted']} inserted."}
+            for issue in errors[:10]:
+                if "fatal" in issue:
+                    message = issue["fatal"]
+                    if message.startswith("Malformed CSV:"):
+                        help_text = "Check CSV quoting and field separators."
+                    elif message.startswith("Duplicate CSV columns:"):
+                        help_text = "Use each header name only once."
+                    else:
+                        help_text = "Check that the CSV header is present and includes every required column."
+                    notices["File"] = help_text
+                else:
+                    details = [text for field, text in reasons.items() if field in issue]
+                    notices[f"Data record {issue['row']} (excluding header)"] = " ".join(details) or "Check the row format."
+            if len(errors) > 10:
+                notices["More"] = f"{len(errors) - 10} additional issue(s) not shown."
+            return self.q05_upload_page(errors=notices)
         return 303, [("Location", "/project_q05/exceptions")], b""
 
     def q05_run_match_submit(self, environ: dict):
