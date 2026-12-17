@@ -76,3 +76,7 @@ every total line by line.
   it never posts. `written_off` is a terminal state reached only through
   an explicit, actor-stamped transition.
 - **Not a substitute for real accounting controls or an audit.**
+
+The browser exception queue can combine state and kind filters. A repeated
+payment notice links directly to open duplicate-payment cases; other cases
+are excluded from that view. The unfiltered queue remains the default.
