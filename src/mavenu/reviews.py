@@ -131,7 +131,11 @@ class ReviewError(Exception):
 
 
 def _now_or(now: Optional[datetime]) -> datetime:
-    return now if now is not None else datetime.now(timezone.utc)
+    if now is None:
+        return datetime.now(timezone.utc)
+    if now.utcoffset() is None:
+        return now.replace(tzinfo=timezone.utc)
+    return now.astimezone(timezone.utc)
 
 
 def _parse_ts(value: Any) -> datetime:
@@ -743,7 +747,7 @@ def _queue_summary(conn: sqlite3.Connection, now_iso: str) -> dict:
         """SELECT q.id, q.review_id, q.queue, q.severity, q.status, q.sla_due_at,
                   q.sla_hours, q.claimed_by, q.created_at, r.stars, r.title,
                   r.author_mask,
-                  (q.sla_due_at < ?) AS overdue
+                  (q.status IN ('open', 'breached') AND q.sla_due_at < ?) AS overdue
            FROM review_queues q JOIN reviews r ON r.id = q.review_id
            ORDER BY q.severity = 'critical' DESC, q.severity = 'high' DESC,
                     q.created_at ASC""",

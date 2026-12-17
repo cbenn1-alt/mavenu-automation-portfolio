@@ -782,3 +782,27 @@ def test_review_list_keeps_tags_and_queue_on_same_snapshot(conn):
         assert row["qstatus"] == "resolved"
     finally:
         writer.close()
+
+
+@pytest.mark.parametrize("clock", ["2026-10-23T07:00:00-05:00", "2026-10-23T12:00:00"])
+def test_sla_queue_uses_utc_and_excludes_resolved_after_strict_due_time(conn, clock):
+    from datetime import datetime
+
+    now = datetime.fromisoformat(clock)
+    out = ingest_event(conn, _event("utc-sla", stars=1, body="Terrible."), now=now)
+    qid = conn.execute("SELECT id FROM review_queues WHERE review_id = ?", (out["review_id"],)).fetchone()["id"]
+    deadline = now + timedelta(hours=4)
+    past = deadline + timedelta(seconds=1)
+    row = queue_summary(conn, now=deadline)["queues"][0]
+    assert row["sla_due_at"] == "2026-10-23T16:00:00+00:00"
+    assert row["overdue"] == sla_status(conn, now=deadline)["overdue"] == 0
+    assert check_sla(conn, now=deadline)["breached"] == []
+    assert sla_status(conn, now=past)["as_of_utc"] == "2026-10-23T16:00:01+00:00"
+    assert queue_summary(conn, now=past)["queues"][0]["overdue"] == sla_status(conn, now=past)["overdue"] == 1
+    assert len(check_sla(conn, now=past)["breached"]) == 1
+    assert queue_summary(conn, now=past)["queues"][0]["overdue"] == 1
+    resolve_queue(conn, qid, actor="fixture reviewer")
+    row = queue_summary(conn, now=past)["queues"][0]
+    assert row["status"] == "resolved"
+    assert row["overdue"] == sla_status(conn, now=past)["overdue"] == 0
+    assert sla_status(conn, now=past)["escalations"] == 1

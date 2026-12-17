@@ -80,3 +80,8 @@
 Review list filters apply before the recent-result limit (200 on the browser
 page, 500 in JSON). Each list reads review rows, queue state, and the selected
 reviews' tags from one database snapshot.
+
+SLA queue indicators apply only to open or breached items strictly past their
+due time. Resolving a queue item clears the indicator, not its recorded
+escalation history. Generated SLA timestamps use UTC at whole-second precision;
+an injected naive clock is interpreted as UTC.
