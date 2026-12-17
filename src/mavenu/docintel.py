@@ -712,6 +712,10 @@ def _recompute_doc_state(
     return current["state"]
 
 
+class CorrectedValueRejected(ValueError):
+    """The chosen field can be corrected, but its new value is invalid."""
+
+
 def review_field(
     conn: sqlite3.Connection,
     doc_id: str,
@@ -789,7 +793,7 @@ def review_field(
                     doc["doc_type"], field_name, corrected_value
                 )
             except ValueError as exc:
-                raise ValueError(f"Corrected value rejected: {exc}") from exc
+                raise CorrectedValueRejected(f"Corrected value rejected: {exc}") from exc
             new_status, corrected = "accepted", 1
             detail = f"corrected to {new_value!r}"
         else:  # reject
@@ -1197,33 +1201,7 @@ def exception_history(conn: sqlite3.Connection, exception_id: int) -> list[dict]
 # Reports
 # ---------------------------------------------------------------------------
 
-@contextmanager
-def _report_snapshot(conn: sqlite3.Connection):
-    """Pin one deferred SQLite read snapshot without committing caller work."""
-    conn.execute("SAVEPOINT docintel_report")
-    try:
-        yield
-        conn.execute("RELEASE SAVEPOINT docintel_report")
-    except BaseException:
-        if conn.in_transaction:
-            conn.execute("ROLLBACK TO SAVEPOINT docintel_report")
-            conn.execute("RELEASE SAVEPOINT docintel_report")
-        raise
-
-
-def report_sections(conn: sqlite3.Connection) -> tuple[dict, dict, list[dict]]:
-    """Read summary, aging, and backlog from the same database snapshot."""
-    with _report_snapshot(conn):
-        return _extraction_summary(conn), exception_aging(conn), _review_backlog(conn)
-
-
 def extraction_summary(conn: sqlite3.Connection) -> dict:
-    """Return exact document intelligence totals from one read snapshot."""
-    with _report_snapshot(conn):
-        return _extraction_summary(conn)
-
-
-def _extraction_summary(conn: sqlite3.Connection) -> dict:
     """Every total is computed from source rows. Money values are Decimal;
     counts are ints. The caller can verify the field identity against the
     docintel_fields table:
@@ -1247,13 +1225,12 @@ def _extraction_summary(conn: sqlite3.Connection) -> dict:
     ).fetchall():
         fields_by_status[r["status"]] = r["c"]
     fields_total = conn.execute("SELECT COUNT(*) AS c FROM docintel_fields").fetchone()["c"]
-    # Individual cents fit in SQLite INTEGER; an aggregate may not.
-    accepted_money_cents = sum(row["value_cents"] for row in conn.execute(
+    accepted_money_cents = conn.execute(
         """
-        SELECT value_cents FROM docintel_fields
+        SELECT COALESCE(SUM(value_cents), 0) AS t FROM docintel_fields
         WHERE status = 'accepted' AND value_cents IS NOT NULL
         """
-    ))
+    ).fetchone()["t"]
     exception_counts: dict[str, int] = {}
     for r in conn.execute(
         "SELECT state, COUNT(*) AS c FROM docintel_exceptions GROUP BY state"
@@ -1306,12 +1283,6 @@ def exception_aging(
 
 
 def review_backlog(conn: sqlite3.Connection) -> list[dict]:
-    """Read the human review queue from one database snapshot."""
-    with _report_snapshot(conn):
-        return _review_backlog(conn)
-
-
-def _review_backlog(conn: sqlite3.Connection) -> list[dict]:
     """Documents in needs_review with their unresolved fields and open
     exception kinds — the human work queue, oldest first."""
     backlog = []

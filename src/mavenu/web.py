@@ -2813,13 +2813,24 @@ accepted — extraction proposes, a human disposes.</p>
     def p03_field_form(self, doc_id: str, field_name: str, environ: dict):
         data = dict(parse_qsl(self._read_body(environ).decode("utf-8"), keep_blank_values=True))
         action = (data.get("action") or "").strip()
-        corrected = (data.get("corrected_value") or "").strip() or None
+        typed_value = data.get("corrected_value", "")
+        corrected = typed_value.strip() or None
         actor = (data.get("actor") or "public-form").strip() or "public-form"
         conn = self._conn()
         try:
             try:
                 di_service.review_field(conn, doc_id, field_name, action,
                                         actor=actor, corrected_value=corrected)
+            except di_service.CorrectedValueRejected as exc:
+                path = f"/project03/documents/{doc_id}/fields/{field_name}"
+                return _html(409, "P03 — Review rejected", f"""
+<p>{html.escape(str(exc))}</p>
+<form method="post" action="{html.escape(path)}">
+<input type="hidden" name="action" value="correct">
+<input type="hidden" name="actor" value="{html.escape(actor)}">
+<label>Corrected value <input name="corrected_value" value="{html.escape(typed_value)}"></label>
+<button type="submit">Correct</button></form>
+<p><a href="/project03/documents/{html.escape(doc_id)}">← Back</a></p>""")
             except (InvalidTransition, ValueError, KeyError) as exc:
                 return _html(409, "P03 — Review rejected",
                              f"<p>{html.escape(str(exc))}</p>"

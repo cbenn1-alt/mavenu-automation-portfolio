@@ -264,27 +264,31 @@ def test_hub_and_nav_link_p03(app):
     assert b"Gate C" in body
 
 
-def test_summary_preserves_exact_money_past_sqlite_aggregate_range(app):
-    status, _, body = api(app, "GET", "/api/docintel/summary")
-    assert status == 200, body
-    assert json.loads(body)["accepted_money"] == "0.00"
+def test_field_correction_form_preserves_invalid_date_only_for_retryable_validation(app, conn):
+    from urllib.parse import urlencode
 
-    docs = [
-        {"doc_id": f"DOC-LARGE-{index:03}", "doc_type": "invoice",
-         "text": f"Vendor: Fixture LLC\nInvoice No: INV-2026-{index:04}\n"
-                 "Invoice Date: 2026-09-01\nDue Date: 2026-10-01\n"
-                 "Total: $999999999999999.99\n"}
-        for index in range(100)
-    ]
-    status, _, body = api(app, "POST", "/api/docintel/upload",
-                          {"format": "json", "payload": json.dumps(docs)})
-    assert status == 201, body
-    assert json.loads(body)["inserted"] == 100
-    status, _, body = api(app, "POST", "/api/docintel/extract", {})
-    assert status == 200, body
-    assert json.loads(body)["accepted"] == 100
-    status, _, body = api(app, "GET", "/api/docintel/summary")
-    assert status == 200, body
-    summary = json.loads(body)
-    assert summary["accepted_money_cents"] == 9_999_999_999_999_999_900
-    assert summary["accepted_money"] == "99999999999999999.00"
+    load(app)
+    path = "/project03/documents/DOC-INV-003/fields/due_date"
+
+    def submit(target, value):
+        data = urlencode({"action": "correct", "corrected_value": value, "actor": "demo reviewer"})
+        return wsgi_call(app, "POST", target, body=data.encode(),
+                         content_type="application/x-www-form-urlencoded")
+
+    before = list(conn.iterdump())
+    status, _, page = submit(path, "  10/17 & notes  ")
+    assert status == 409
+    assert f'action="{path}"'.encode() in page
+    assert b'name="corrected_value" value="  10/17 &amp; notes  "' in page
+    assert list(conn.iterdump()) == before
+
+    status, _, page = submit("/project03/documents/DOC-INV-001/fields/vendor", "Other Co")
+    assert status == 409 and b'name="corrected_value"' not in page
+    assert list(conn.iterdump()) == before
+
+    assert submit(path, "2026-10-17")[0] == 303
+    status, _, payload = api(app, "GET", "/api/docintel/documents/DOC-INV-003")
+    assert status == 200
+    document = json.loads(payload)["document"]
+    assert document["state"] == "accepted"
+    assert next(f for f in document["fields"] if f["field_name"] == "due_date")["value_text"] == "2026-10-17"

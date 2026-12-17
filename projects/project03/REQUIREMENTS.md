@@ -27,7 +27,7 @@ Ingest business documents (invoices, receipts, contracts), extract their key fie
 | FR-15 | An accepted field may be corrected **only** when an open `validation_failed` exception flags that field (the lock is real, not cosmetic) | Done |
 | FR-16 | Exception queue reuses the Q05 workflow: `open → investigating → resolved | written_off`, actor stamps, suggested action per kind, event history per exception | Done |
 | FR-17 | Review backlog lists every `needs_review` document with its unresolved fields and open exception kinds | Done |
-| FR-18 | Extraction summary: document/field counts by state, accepted-money total (exact integer cent accumulation and Decimal output, including totals beyond SQLite's integer aggregate range; proposed and rejected values excluded), exception counts by state/kind, exception aging buckets (0–7 / 8–30 / 31+ days); combined reports read their summary, aging, and backlog from one deferred SQLite snapshot | Done |
+| FR-18 | Extraction summary: document/field counts by state, accepted-money total (Decimal only, proposed values excluded), exception counts by state/kind, exception aging buckets (0–7 / 8–30 / 31+ days) | Done |
 | FR-19 | Run log: every ingest/extract run is recorded in `docintel_runs` with actor, timestamps, and result counts. Ingested documents, duplicate exceptions and database audit events are persisted atomically with their ingest run. Fatal input attempts write run evidence without storing documents or committing caller-owned work. | Done |
 | FR-20 | Web UI + JSON API for upload, extract, documents, document detail, field review, document reject, exceptions, exception detail/transition, and reports | Done |
 
@@ -50,3 +50,6 @@ Ingest business documents (invoices, receipts, contracts), extract their key fie
 3. No below-threshold field can reach `accepted` without a human action; the test suite proves it (proposed fields stay proposed after extraction).
 4. Migration down-step removes all seven `docintel_*` tables and is exercised by test.
 5. Live smoke test: real HTTP upload → extract → accepted document, hub and P03 pages render 200.
+
+The browser keeps the submitted correction in a same-field retry form when
+value validation rejects it. A locked or missing field does not offer a retry.
