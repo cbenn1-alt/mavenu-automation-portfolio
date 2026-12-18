@@ -1186,3 +1186,31 @@ def test_quoted_multiline_contact_notes_are_valid(conn):
     stats = er.ingest_source(conn, label="fictional-multiline", source_kind="spreadsheet", csv_text=text)
     assert stats["inserted"] == 1
     assert not stats["errors"]
+
+
+def test_contact_csv_rejects_wrong_width_rows_without_shifting_replay_keys(conn):
+    text = (
+        "name,phone,email,address,zip,notes\n"
+        "Fixture First,,,,,\n"
+        "Fixture Extra,,,,,,unexpected\n"
+        "Fixture Short,,,,\n"
+        "Fixture Last,,,,,\n"
+    )
+    params = {"label": "fixture-width", "source_kind": "spreadsheet", "csv_text": text}
+    stats = er.ingest_source(conn, **params)
+    assert stats["inserted"] == 2
+    assert stats["errors"] == [
+        {"row": 2, "error": "row has more cells than the header"},
+        {"row": 3, "error": "row has fewer cells than the header"},
+    ]
+    rows = conn.execute("SELECT source_row, raw_name FROM er_contacts ORDER BY source_row")
+    assert [tuple(row) for row in rows] == [(1, "Fixture First"), (4, "Fixture Last")]
+    replay = er.ingest_source(conn, **params)
+    assert replay["inserted"] == 0 and replay["skipped_idempotent"] == 2
+    assert replay["errors"] == stats["errors"]
+
+
+def test_contact_csv_accepts_named_extra_columns_and_explicitly_blank_cells(conn):
+    text = "name,phone,email,address,zip,notes,source_extra\nFixture Contact,,,,,,\n"
+    result = er.ingest_source(conn, label="fixture-extra-column", source_kind="spreadsheet", csv_text=text)
+    assert result["inserted"] == 1 and not result["errors"]

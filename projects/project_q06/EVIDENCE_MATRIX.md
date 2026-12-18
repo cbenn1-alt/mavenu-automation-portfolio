@@ -107,3 +107,10 @@ An unclosed quoted field rejects the complete upload, even after valid rows.
 The source, contacts, run and audit events from the rejected upload do not
 persist. Valid quoted multiline fields and ordinary row validation still work.
 The upload API does not repeat source contents in the error.
+
+## Contact records with the wrong number of cells
+
+Rows shorter or longer than their header are rejected with their original
+record numbers; valid rows still import and keep their replay keys. Explicit
+empty cells and extra columns declared in the header remain valid. Re-upload
+does not duplicate good rows or change records saved before this validation.

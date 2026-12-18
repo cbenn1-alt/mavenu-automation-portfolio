@@ -339,3 +339,13 @@ def test_api_rejects_malformed_contact_csv_without_echoing_contents(app):
     status, _, body = api(app, "POST", endpoint, {**data, "csv": make_csv(A_ROWS[:1])})
     assert status == 201
     assert json.loads(body)["inserted"] == 1
+
+
+def test_api_reports_wrong_width_rows_and_keeps_correct_rows(app):
+    endpoint = "/api/entity-resolution/sources/upload"
+    text = "name,phone,email,address,zip,notes\nFixture Extra,,,,,,discard-fixture\nFixture OK,,,,,\n"
+    status, _, body = api(app, "POST", endpoint, {"label": "width-fixture", "csv": text})
+    assert status == 201 and b"discard-fixture" not in body
+    result = json.loads(body)
+    assert result["inserted"] == 1
+    assert result["errors"] == [{"row": 1, "error": "row has more cells than the header"}]
