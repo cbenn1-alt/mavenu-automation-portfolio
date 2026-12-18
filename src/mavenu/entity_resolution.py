@@ -335,6 +335,36 @@ def ingest_source(
     return stats
 
 
+def _original_contact_rows(
+    conn: sqlite3.Connection, source_id: int,
+) -> dict[int, dict[str, Any]]:
+    """Read source rows as originally imported, even after merge edits."""
+    rows = conn.execute(
+        """
+        WITH first_merge AS (
+            SELECT a.winner_id, MIN(a.id) AS audit_id
+            FROM er_merge_audit a
+            JOIN er_contacts c ON c.id = a.winner_id
+            WHERE c.source_id = ?
+            GROUP BY a.winner_id
+        )
+        SELECT c.source_row, c.raw_name, c.raw_phone, c.raw_email,
+               c.raw_address, c.raw_zip, c.raw_notes, a.winner_pre_image_json
+        FROM er_contacts c
+        LEFT JOIN first_merge f ON f.winner_id = c.id
+        LEFT JOIN er_merge_audit a ON a.id = f.audit_id
+        WHERE c.source_id = ?
+        """,
+        (source_id, source_id),
+    )
+    return {
+        r["source_row"]: (
+            json.loads(r["winner_pre_image_json"]) if r["winner_pre_image_json"] else dict(r)
+        )
+        for r in rows
+    }
+
+
 def _write_contact_ingest(
     conn: sqlite3.Connection, *, reader: csv.DictReader,
     label: str, source_kind: str, actor: str, moment: datetime,
@@ -358,6 +388,7 @@ def _write_contact_ingest(
     skipped_idempotent = 0
     sanitized_cells = 0
     errors: list[dict[str, Any]] = []
+    original_rows = None
 
     for lineno, row in enumerate(reader, start=1):
         # DictReader puts overflow under None and fills absent cells with
@@ -410,7 +441,16 @@ def _write_contact_ingest(
                 {"source": label, "source_row": lineno}, moment,
             )
         else:
-            skipped_idempotent += 1
+            if original_rows is None:
+                original_rows = _original_contact_rows(conn, source_id)
+            original = original_rows[lineno]
+            if any(original[f"raw_{col}"] != raw[col] for col in CONTACT_COLUMNS):
+                errors.append({
+                    "row": lineno,
+                    "error": "row differs from the original import; saved contact unchanged",
+                })
+            else:
+                skipped_idempotent += 1
 
     stats: dict[str, Any] = {
         "kind": "ingest",

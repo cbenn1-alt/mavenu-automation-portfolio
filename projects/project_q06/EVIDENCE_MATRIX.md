@@ -119,3 +119,11 @@ The upload form lists the first ten row errors, with a count for any
 additional failures. Correct records in place and retain the source label
 and record order. A browser-form regression verifies that the corrected row
 inserts once while the two originally accepted neighbors are not duplicated.
+
+## Re-uploads that change an accepted contact row
+
+If an already imported record changes at its original source position,
+the service reports that row as a conflict without overwriting or echoing
+its data. Corrected previously rejected rows still insert at their original
+positions. An exact replay after a merge compares against the original
+import using its first recorded pre-image, not against a merged field.

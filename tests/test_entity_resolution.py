@@ -1214,3 +1214,43 @@ def test_contact_csv_accepts_named_extra_columns_and_explicitly_blank_cells(conn
     text = "name,phone,email,address,zip,notes,source_extra\nFixture Contact,,,,,,\n"
     result = er.ingest_source(conn, label="fixture-extra-column", source_kind="spreadsheet", csv_text=text)
     assert result["inserted"] == 1 and not result["errors"]
+
+
+def test_contact_replay_reports_changed_saved_row_and_imports_corrected_neighbor(conn):
+    heading = "name,phone,email,address,zip,notes\n"
+    original = heading + "Fixture First,,,,,original\nFixture Second,,,,\nFixture Third,,,,,\n"
+    params = {"label": "correction-fixture", "source_kind": "spreadsheet"}
+    er.ingest_source(conn, **params, csv_text=original)
+    updated = (original.replace("original", "changed-fixture-note")
+                       .replace("Fixture Second,,,,\n", "Fixture Second,,,,,\n"))
+    result = er.ingest_source(conn, **params, csv_text=updated)
+    assert result["inserted"] == 1 and result["skipped_idempotent"] == 1
+    assert result["errors"] == [{
+        "row": 1, "error": "row differs from the original import; saved contact unchanged",
+    }]
+    assert [tuple(row) for row in conn.execute(
+        "SELECT source_row, raw_notes FROM er_contacts ORDER BY source_row"
+    )] == [(1, "original"), (2, ""), (3, "")]
+
+
+def test_original_contact_file_replays_after_confirmed_merge_changes_a_field(conn):
+    rows = [
+        ("Fixture Person", "7015550139", "fixture@example.com", address, "58102")
+        for address in ("10 Fixture Ave", "10 Fixture Avenue Suite 21")
+    ]
+    params = {"label": "fixture-merged-replay", "source_kind": "spreadsheet", "csv_text": make_csv(rows)}
+    er.ingest_source(conn, **params)
+    er.run_resolution(conn, actor="test")
+    a, b = (r["id"] for r in conn.execute("SELECT id FROM er_contacts ORDER BY id"))
+    p = _proposal_for_pair(conn, a, b)["id"]
+    er.confirm_merge(conn, p, actor="fixture reviewer")
+
+    replay = er.ingest_source(conn, **params)
+    assert replay["errors"] == [] and replay["skipped_idempotent"] == 2
+
+    # Copying the current merged address into the input is not an original-file replay.
+    changed = er.ingest_source(conn, **{**params, "csv_text": make_csv([rows[1], rows[1]])})
+    assert changed["errors"][0]["row"] == 1 and changed["skipped_idempotent"] == 1
+    assert conn.execute("SELECT raw_address FROM er_contacts WHERE id = ?", (a,)).fetchone()[0] == (
+        "10 Fixture Avenue Suite 21"
+    )
