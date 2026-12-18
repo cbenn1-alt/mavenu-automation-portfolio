@@ -22,7 +22,10 @@ Rehearse with synthetic data using [the demo walkthrough](DEMO.md).
 3. Select **Resolve** after demo review, then **Resolved** to confirm the
    move. This does not contact staff or confirm a booking.
 4. If the page is stale or the save cannot be confirmed, reload the queue
-   and check its status before acting again. For API rehearsal use
+   and find the same conversation under **Open**, **Claimed**, or **Resolved**
+   before acting again. A missing response does not mean the save failed.
+   Check the latest UTC move and do not repeat an action that already
+   appears there. For API rehearsal use
    `POST /api/booking-agent/handoffs/<id>` with
    `{"status":"claimed","expected_status":"open"}` and then
    `{"status":"resolved","expected_status":"claimed"}`.

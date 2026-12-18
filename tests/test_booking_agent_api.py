@@ -449,14 +449,14 @@ async function scenario(expectedStatus, nextStatus, response, message, timesOut 
   await scenario("open", "claimed", () => ({status: 200, json: async () => ({id: +id, status: "claimed"})}),
     "Saved. ", false, "claimed");
   await scenario("claimed", "resolved", () => ({status: 200, json: async () => ({id: +id, status: "claimed"})}),
-    "Could not confirm the update. Refresh before acting.");
+    "Save not confirmed. It may already be recorded. Refresh and check the queue before acting.");
   await scenario("open", "claimed", signal => ({status: 200,
     json: () => new Promise((_, reject) => {
       signal.addEventListener("abort", () => reject(Error("demo wait elapsed")));
     })}),
-    "Could not confirm the update. Refresh before acting.", true);
+    "Save not confirmed. It may already be recorded. Refresh and check the queue before acting.", true);
   await scenario("open", "claimed", () => { throw Error("network unavailable"); },
-    "Could not confirm the update. Refresh before acting.");
+    "Save not confirmed. It may already be recorded. Refresh and check the queue before acting.");
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     subprocess.run([node, "-e", harness, str(hid)], input=script, text=True, check=True, timeout=10)
@@ -676,4 +676,33 @@ def test_two_operator_views_do_not_duplicate_handoff_audit_or_booking(app, conn)
         "WHERE handoff_id=? ORDER BY id", (case["id"],),
     ).fetchall()
     assert [tuple(move) for move in moves] == [("open", "claimed"), ("claimed", "resolved")]
+    assert json.loads(_get(app, "/api/booking-agent/bookings")[2])["bookings"] == []
+
+
+def test_handoff_recovery_after_committed_response_is_lost(app, conn):
+    pid = _start(app)["public_id"]
+    assert _post(app, f"/api/booking-agent/conversations/{pid}/turns",
+                 {"text": "gibberish xyz"})[0] == 200
+    queue = "/api/booking-agent/handoffs"
+    case, = json.loads(_get(app, queue)[2])["handoffs"]
+    path = f"{queue}/{case['id']}"
+
+    def get_status(endpoint, state):
+        return _get(lambda env, start: app(
+            {**env, "QUERY_STRING": "status=" + state}, start,
+        ), endpoint)
+
+    for expected, target in (("open", "claimed"), ("claimed", "resolved")):
+        update = {"status": target, "expected_status": expected}
+        # The service commits, but the operator never receives the response.
+        _post(app, path, update)
+        after_commit = list(conn.iterdump())
+        assert json.loads(get_status(queue, expected)[2])["handoffs"] == []
+        recovered, = json.loads(get_status(queue, target)[2])["handoffs"]
+        assert recovered["id"] == case["id"] and recovered["conversation_public_id"] == pid
+        status, _, page = get_status("/project_q04/handoffs", target)
+        assert status == 200 and pid.encode() in page and f"{expected} → {target}".encode() in page
+        assert _post(app, path, update)[0] == 409
+        assert list(conn.iterdump()) == after_commit
+    assert conn.execute("SELECT COUNT(*) FROM booking_handoff_status_events").fetchone()[0] == 2
     assert json.loads(_get(app, "/api/booking-agent/bookings")[2])["bookings"] == []

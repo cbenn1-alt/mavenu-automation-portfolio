@@ -2157,7 +2157,7 @@ async function updateHandoff(button) {
   } catch (_) {
     // A lost response does not prove the action failed or authorize a retry.
   }
-  note.textContent = "Could not confirm the update. Refresh before acting.";
+  note.textContent = "Save not confirmed. It may already be recorded. Refresh and check the queue before acting.";
 }
 document.querySelectorAll("#q04-handoff-queue button[data-handoff-id]").forEach(button => {
   button.addEventListener("click", () => updateHandoff(button));
