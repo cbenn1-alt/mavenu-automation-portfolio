@@ -85,7 +85,9 @@ call records** — no telephony integration.
   time-to-callback (missed_at → first attempt), escalated count,
   high-urgency-pending count. The median excludes negative elapsed intervals
   (e.g. clock skew), retains zero, and is unavailable without a valid interval.
-  Such calls still contribute to attempted-call and lifecycle counts.
+  Such calls still contribute to attempted-call and lifecycle counts. Here
+  `booked` is a recorded callback outcome, not an appointment confirmation.
+  The dashboard states this distinction; JSON metric keys are unchanged.
 - FR-7.2 Every total reconciles to source rows from one SQLite read snapshot.
   Tests independently recompute totals and verify coherent metrics across a
   concurrent commit. The operator dashboard also reads ingestion health from
