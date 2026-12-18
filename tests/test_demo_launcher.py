@@ -1,4 +1,5 @@
 """Rehearse the actual synthetic demo launcher on a local-only socket."""
+from contextlib import closing
 import csv
 import io
 import http.client
@@ -6,6 +7,7 @@ import json
 from datetime import datetime, timezone
 import queue
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -13,6 +15,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from urllib.parse import urlencode
 
 
 from scripts.missed_call_demo_csv import write_fixture
@@ -67,23 +70,26 @@ class DemoLauncherTest(unittest.TestCase):
                     self.assertEqual(response.status, 200)
                     self.assertIn(b"SYNTHETIC DEMO DATA", response.read())
 
-                    def request(method, path, *, status=200, payload=None):
-                        headers = {"Content-Type": "application/json"} if payload is not None else {}
-                        conn.request(method, path, json.dumps(payload) if payload is not None else None, headers)
+                    def request(method, path, *, status=200, payload=None, form=None):
+                        headers, data = {}, None
+                        if form is not None:
+                            headers, data = {"Content-Type": "application/x-www-form-urlencoded"}, urlencode(form)
+                        elif payload is not None:
+                            headers, data = {"Content-Type": "application/json"}, json.dumps(payload)
+                        conn.request(method, path, data, headers)
                         response = conn.getresponse()
                         body = response.read()
                         self.assertEqual(response.status, status, body)
-                        return json.loads(body), body
+                        content_type = response.getheader("Content-Type") or ""
+                        return json.loads(body) if content_type.startswith("application/json") else None, body
 
                     fixture = subprocess.check_output(
                         [sys.executable, "scripts/missed_call_demo_csv.py"],
                         cwd=ROOT, encoding="utf-8", timeout=3,
                     )
                     endpoint = "/api/missed-calls"
-                    payload = {"csv": fixture}
-                    imported, _ = request("POST", endpoint + "/import", status=201, payload=payload)
-                    self.assertEqual((imported["accepted"], imported["duplicates"], imported["rejected"]), (3, 0, 0))
-                    duplicate, _ = request("POST", endpoint + "/import", status=201, payload=payload)
+                    request("POST", "/project_q01/import", status=303, form={"csv": fixture})
+                    duplicate, _ = request("POST", endpoint + "/import", status=201, payload={"csv": fixture})
                     self.assertEqual((duplicate["accepted"], duplicate["duplicates"], duplicate["rejected"]), (0, 3, 0))
 
                     queued, body = request("GET", endpoint + "/queue")
@@ -97,14 +103,42 @@ class DemoLauncherTest(unittest.TestCase):
                     self.assertEqual(request("POST", endpoint + "/sla-sweep")[0]["escalated"], [])
                     request("POST", endpoint + "/" + second["public_id"] + "/outcome",
                             status=409, payload={"to_state": "booked"})
-                    claimed, _ = request("POST", endpoint + "/" + call + "/claim", payload={"assignee": "Rosa"})
-                    self.assertEqual((claimed["assigned_to"], claimed["state"]), ("Rosa", "pending"))
-                    for state in ("attempted", "connected", "booked"):
-                        result, _ = request("POST", endpoint + "/" + call + "/outcome", payload={"to_state": state})
-                        self.assertEqual(result["state"], state)
+                    detail = "/project_q01/calls/" + call
+                    booking_path = "/api/booking-agent/bookings"
+                    bookings_before, _ = request("GET", booking_path)
+                    request("POST", detail, status=303, form={
+                        "action": "claim", "expected_assignee": "", "assignee": "Rosa",
+                    })
+                    stale, _ = request("GET", endpoint + "/" + call)
+                    request("POST", detail, status=409, form={
+                        "action": "outcome", "expected_assignee": "", "expected_state": "pending",
+                        "to_state": "attempted",
+                    })
+                    self.assertEqual(request("GET", endpoint + "/" + call)[0], stale)
+                    for before, after in (("pending", "attempted"), ("attempted", "connected"),
+                                          ("connected", "booked")):
+                        _, form_page = request("GET", detail)
+                        self.assertIn(f'name="expected_state" value="{before}"'.encode(), form_page)
+                        self.assertIn(b'name="expected_assignee" value="Rosa"', form_page)
+                        request("POST", detail, status=303, form={
+                            "action": "outcome", "expected_assignee": "Rosa",
+                            "expected_state": before, "to_state": after,
+                        })
+                    final, _ = request("GET", endpoint + "/" + call)
+                    self.assertEqual(final["state"], "booked")
+                    self.assertEqual([event["event_type"] for event in final["events"][-3:]],
+                                     ["call.attempted", "call.connected", "call.booked"])
 
                     dashboard, _ = request("GET", endpoint + "/dashboard")
                     self.assertEqual((dashboard["total"], dashboard["booked"], dashboard["escalated"]), (3, 1, 1))
+                    self.assertEqual(dashboard["ever_connected_calls"], 1)
+                    _, dashboard_page = request("GET", "/project_q01/dashboard")
+                    self.assertIn(b"1 of 3 (33.3%)", dashboard_page)
+                    self.assertIn(b"It does not create or verify an appointment.", dashboard_page)
+                    self.assertEqual(request("GET", booking_path)[0], bookings_before)
+                    with closing(sqlite3.connect(Path(tmp) / "demo.db")) as db:
+                        self.assertEqual(db.execute("SELECT status FROM owner_notifications").fetchall(),
+                                         [("queued-stub",)])
 
                     caller = "7015550155"
                     event = {"timestamp": datetime.now(timezone.utc).isoformat(),
