@@ -2,6 +2,7 @@
 
 All caller IDs below are synthetic fixtures (fictional 555 numbers).
 """
+import json
 import sqlite3
 from datetime import datetime, timezone
 
@@ -715,3 +716,23 @@ def test_dedup_matches_existing_offset_without_collapsing_fractional_instants(co
     assert later["duplicate"] is False
     assert mc.get_call(conn, original["public_id"])["missed_at"] == "2026-10-23T05:30:00.123456-05:00"
     assert mc.dashboard_stats(conn)["total"] == 2
+
+
+@pytest.mark.parametrize(("stamp", "expected"), [
+    ("2026-10-22T05:00:00-05:00", 1),  # exactly 24 hours earlier
+    ("2026-10-22T11:59:59.999999+02:00", 0),  # outside by one microsecond
+    ("2026-10-23T11:00:00+02:00", 1),  # one hour earlier
+    ("2026-10-23T06:00:00-05:00", 0),  # one hour later, received out of order
+])
+def test_repeat_window_compares_instants_at_boundary_and_excludes_future(conn, stamp, expected):
+    mc.ingest_event(conn, event(stamp, C1), now=T0)
+    current = mc.ingest_event(conn, event("2026-10-23T10:00:00Z", C1), now=T0)
+    received = mc.call_events(conn, current["call_id"])[0]
+    assert json.loads(received["detail"])["repeat_count"] == expected
+
+
+def test_third_call_with_mixed_offsets_flags_repeat_anomaly(conn):
+    for stamp in ("2026-10-23T11:00:00+02:00", "2026-10-23T09:30:00Z"):
+        mc.ingest_event(conn, event(stamp, C1), now=T0)
+    current = mc.ingest_event(conn, event("2026-10-23T10:00:00Z", C1), now=T0)
+    assert "repeat-id-anomaly" in current["flags"]
