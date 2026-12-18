@@ -86,3 +86,8 @@ If a second operator submits an old proposal page after the first operator
 has already decided, the page shows a conflict and the current decision.
 It does not record a second decision. A submission without an action is
 rejected without changing the proposal.
+
+A separate merge can change the proposed field values or their sources
+before confirmation. In that case the older plan is blocked rather than
+applied to the newer contacts. The confirmed merge and its history remain
+intact; review the current records before making another decision.

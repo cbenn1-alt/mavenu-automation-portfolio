@@ -954,6 +954,11 @@ def _confirm_merge(
     winner_pre = _row_dict(winner)
     loser_pre = _row_dict(loser)
     plan: list[dict[str, Any]] = json.loads(proposal["field_plan_json"])
+    if plan != _field_plan(winner_pre, loser_pre):
+        raise MergeError(
+            "Proposed field values or their sources changed. No merge was made; "
+            "review current contact records before proceeding."
+        )
 
     # Apply the field plan to the winner, then re-derive normalized columns.
     merged_raw = {f: winner_pre[f"raw_{f}"] for f in _MERGE_FIELDS}
