@@ -1290,3 +1290,25 @@ def test_current_pairs_exclude_merged_contacts_without_losing_pair_history(conn)
 
     er.reverse_merge(conn, to_merge["id"], actor="fixture reviewer")
     assert len(er.list_pairs(conn, band="match")) == 3
+
+
+def test_current_pair_preview_uses_surviving_contact_fields_without_rewriting_score(conn):
+    rows = [
+        ("Fixture Person", "7015550139", "fixture@example.com", address, "58102")
+        for address in ("10 Fixture Ave", "10 Fixture Avenue Suite 21", "10 Fixture Ave")
+    ]
+    er.ingest_source(conn, label="fixture-score-preview", source_kind="spreadsheet", csv_text=make_csv(rows))
+    er.run_resolution(conn, actor="test")
+    a, b, c = (r["id"] for r in conn.execute("SELECT id FROM er_contacts ORDER BY id"))
+    merged, surviving = (_proposal_for_pair(conn, a, other) for other in (b, c))
+    pair_id = surviving["pair_id"]
+    initial = er.get_pair(conn, pair_id)
+    er.confirm_merge(conn, merged["id"], actor="fixture reviewer")
+    before_review = list(conn.iterdump())
+    current = er.get_pair(conn, pair_id)
+    assert current["score"] == initial["score"] == "1.00"
+    assert current["current_score_preview"] == {"score": "0.98", "band": "match"}
+    assert er.get_pair(conn, merged["pair_id"])["current_score_preview"] is None
+    assert list(conn.iterdump()) == before_review
+    er.reverse_merge(conn, merged["id"], actor="fixture reviewer")
+    assert er.get_pair(conn, pair_id)["current_score_preview"] == {"score": "1.00", "band": "match"}

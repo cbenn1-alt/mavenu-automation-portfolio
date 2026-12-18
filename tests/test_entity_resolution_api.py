@@ -403,3 +403,14 @@ def test_contact_upload_rejects_reusing_a_label_for_another_source_kind(app):
     status, _, body = api(app, "POST", endpoint, {**other, "label": "different-import"})
     assert status == 201
     assert json.loads(body)["inserted"] == 2
+
+
+def test_contact_pair_page_labels_current_preview_and_recorded_score_separately(app):
+    load(app)
+    _, _, body = api(app, "GET", "/api/entity-resolution/pairs", query="band=match")
+    pair = json.loads(body)["pairs"][0]
+    status, _, page = wsgi_call_qs(app, "GET", f"/project_q06/pairs/{pair['id']}")
+    assert status == 200
+    assert b"Recorded score" in page
+    assert b"Current demo score preview" in page
+    assert b"it does not change the recorded score or any merge decision" in page
