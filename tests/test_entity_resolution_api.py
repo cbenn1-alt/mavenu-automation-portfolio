@@ -308,3 +308,22 @@ def test_rebuilt_plan_requires_a_fresh_decision_from_the_browser_or_api(app):
     final = get()
     assert final["state"] == "confirmed" and len(final["audit"]) == 1
     assert final["winner"]["raw_address"] == "10 Fixture Avenue Suite 21"
+
+    _, _, audit_body = api(app, "GET", endpoint + "/audit")
+    audit = json.loads(audit_body)
+    assert audit["winner_pre_image"] == before["winner"]
+    assert audit["loser_pre_image"] == before["loser"]
+    source = next(row for row in audit["field_provenance"] if row["field"] == "address")
+    assert source["from_contact_id"] == before["winner"]["id"]
+    assert source["value"] == "10 Fixture Avenue Suite 21"
+    _, _, page_after = wsgi_call_qs(app, "GET", page)
+    assert b"Rebuilt fields: address" in page_after
+    assert f"Reviewed plan revision #{revision}".encode() in page_after
+    assert submit("reverse", revision)[0] == 303
+    reversed_ = get()
+    assert reversed_["state"] == "reversed"
+    assert (reversed_["winner"], reversed_["loser"]) == (before["winner"], before["loser"])
+    assert reversed_["audit"][0]["id"] == audit["audit_id"]
+    assert reversed_["audit"][0]["reversed_by"] == "Reviewer"
+    _, _, older = api(app, "GET", f"{root}/proposals/{first}")
+    assert json.loads(older)["state"] == "confirmed"
