@@ -1146,3 +1146,25 @@ def test_default_scorer_keeps_threshold_under_caller_rounding():
         assert scorer.score(a, b) == expected
         assert getcontext().rounding == ROUND_UP
         assert not any(getcontext().flags.values())
+
+
+def test_overlap_cannot_overwrite_a_field_with_a_plan_based_on_older_contact_records(conn):
+    rows = [
+        ("Fixture Person", "7015550139", "fixture@example.com", address, "58102")
+        for address in ("10 Fixture Ave", "10 Fixture Avenue Suite 21", "10 Fixture Ave")
+    ]
+    er.ingest_source(conn, label="overlap", source_kind="spreadsheet", csv_text=make_csv(rows))
+    er.run_resolution(conn, actor="test")
+    a, b, c = (row["id"] for row in conn.execute("SELECT id FROM er_contacts ORDER BY id"))
+    first, second = (_proposal_for_pair(conn, a, other)["id"] for other in (b, c))
+    er.confirm_merge(conn, first, actor="first reviewer")
+    before = list(conn.iterdump())
+
+    with pytest.raises(er.MergeError, match="Proposed field values or their sources changed"):
+        er.confirm_merge(conn, second, actor="second reviewer")
+
+    assert list(conn.iterdump()) == before
+    assert er.get_proposal(conn, second)["state"] == "proposed"
+    assert conn.execute("SELECT raw_address FROM er_contacts WHERE id = ?", (a,)).fetchone()[0] == (
+        "10 Fixture Avenue Suite 21"
+    )
