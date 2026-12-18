@@ -210,21 +210,6 @@ def _record_call_event(
 # Ingestion
 # ---------------------------------------------------------------------------
 
-def _repeat_count(conn: sqlite3.Connection, caller_hash: str, missed_at: str) -> int:
-    """Prior missed calls from this caller within the repeat window."""
-    since = (
-        _parse_ts(missed_at) - timedelta(hours=REPEAT_WINDOW_HOURS)
-    ).isoformat()
-    row = conn.execute(
-        """
-        SELECT COUNT(*) AS c FROM missed_calls
-        WHERE caller_id_hash = ? AND missed_at >= ? AND missed_at < ?
-        """,
-        (caller_hash, since, missed_at),
-    ).fetchone()
-    return row["c"]
-
-
 @contextmanager
 def _missed_call_write(conn: sqlite3.Connection):
     nested = conn.in_transaction
@@ -274,17 +259,26 @@ def _ingest_event(
     now_iso = _now_or(now).isoformat()
     dedup_key = dedup_key_for(cleaned["caller_hash"], cleaned["missed_at"])
 
-    # Compare represented instants, not timestamp strings: CSV and API
-    # inputs can use different offsets for the same call. The caller-hash
-    # index limits the search, and the writer scope serializes intake.
+    # Compare actual instants for both duplicate detection and repeat
+    # scoring. Keep the original offset for local-hours scoring and display.
+    # Scan only this caller's history, once, under the intake writer scope.
     instant = _parse_ts(cleaned["missed_at"])
     candidates = conn.execute(
         "SELECT id, public_id, missed_at, state FROM missed_calls "
         "WHERE caller_id_hash = ? ORDER BY id",
         (cleaned["caller_hash"],),
     )
+    window = timedelta(hours=REPEAT_WINDOW_HOURS)
+    distinct_prior_ages = set()
+    existing = None
     try:
-        existing = next((r for r in candidates if _parse_ts(r["missed_at"]) == instant), None)
+        for row in candidates:
+            age = instant - _parse_ts(row["missed_at"])
+            if not age:
+                existing = row
+                break
+            if timedelta(0) < age <= window:
+                distinct_prior_ages.add(age)
     finally:
         candidates.close()
     if existing:
@@ -300,7 +294,7 @@ def _ingest_event(
             "duplicate": True,
         }
 
-    repeat = _repeat_count(conn, cleaned["caller_hash"], cleaned["missed_at"])
+    repeat = len(distinct_prior_ages)
     urgency = scorer.score({
         "repeat_count": repeat,
         "missed_at": cleaned["missed_at"],

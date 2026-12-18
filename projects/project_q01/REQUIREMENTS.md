@@ -71,8 +71,11 @@ call records** — no telephony integration.
   history from the same SQLite snapshot.
 
 ### FR-6 Failure analysis
-- FR-6.1 Repeat-ID anomaly: the 3rd missed call from one caller hash within
-  24h is flagged `repeat-id-anomaly`; the flag never auto-trusts or drops.
+- FR-6.1 Repeat-ID anomaly: a call with at least two distinct prior call
+  instants from one caller hash in the preceding 24 hours is flagged
+  `repeat-id-anomaly`. This elapsed-time window includes the 24-hour
+  boundary, excludes future calls, and ignores UTC offset and aliases of
+  the same instant. The flag never auto-trusts or drops a call.
 - FR-6.2 SLA sweep: pending calls with urgency ≥ 0.7 older than 2h are
   escalated (`escalated = 1`) and a notification **stub** row is written
   (`status = 'queued-stub'` — nothing is sent). The sweep is idempotent.
