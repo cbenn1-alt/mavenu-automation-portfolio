@@ -140,6 +140,8 @@ def test_pages_render(app):
     assert "SYNTHETIC DEMO DATA" in body.decode("utf-8")
     # nav links present
     assert "/project_q04/handoffs" in body.decode("utf-8")
+    assert b'id="chatrecovery" hidden' in body
+    assert b'href="/project_q04/bookings">Demo bookings</a>' in body
 
 
 def test_booking_operator_table_displays_adapter_labels_as_literal_text(app):
@@ -287,7 +289,10 @@ const greeting = {public_id: "CONV-000001", agent_message: "Hello", state: "serv
   assert.equal(input.value, "58102");
   assert.equal(transcript.children.length, 3);
   assert.equal(send.disabled, true);
-  assert.match(notice.textContent, /outcome is unknown/);
+  assert.match(notice.textContent, /outcome is unknown for demo conversation CONV-000001/);
+  assert.match(notice.textContent, /before starting another chat/);
+  assert.doesNotMatch(notice.textContent, /You're booked/);
+  assert.equal(document.getElementById("chatrecovery").hidden, false);
   await submit();
   assert.equal(requests.length, 4);
   assert.equal(timers.size, 0);
@@ -706,3 +711,20 @@ def test_handoff_recovery_after_committed_response_is_lost(app, conn):
         assert list(conn.iterdump()) == after_commit
     assert conn.execute("SELECT COUNT(*) FROM booking_handoff_status_events").fetchone()[0] == 2
     assert json.loads(_get(app, "/api/booking-agent/bookings")[2])["bookings"] == []
+
+
+def test_discarded_confirmation_is_recoverable_by_conversation_without_duplicate(app):
+    pid = _start(app)["public_id"]
+    turns = f"/api/booking-agent/conversations/{pid}/turns"
+    for turn in HAPPY[:-1]:
+        assert _post(app, turns, {"text": turn})[0] == 200
+    # The adapter and service commit, but the caller never reads the reply.
+    assert _post(app, turns, {"text": HAPPY[-1]})[0] == 200
+    bookings_path = "/api/booking-agent/bookings"
+    saved, = json.loads(_get(app, bookings_path)[2])["bookings"]
+    assert saved["conversation_public_id"] == pid
+    page = _get(app, "/project_q04/bookings")[2]
+    assert pid.encode() in page and saved["booking_ref"].encode() in page
+    assert _post(app, turns, {"text": HAPPY[-1]})[0] == 409
+    assert json.loads(_get(app, bookings_path)[2])["bookings"] == [saved]
+    assert json.loads(_get(app, "/api/booking-agent/handoffs")[2])["handoffs"] == []
