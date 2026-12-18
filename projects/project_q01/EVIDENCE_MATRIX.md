@@ -74,3 +74,22 @@ The portfolio service workflow runs both `tests/test_missed_calls.py` and
 `tests/test_recovery_queue.py` against synthetic inputs. This covers the
 service contracts and the browser/API import, queue, dashboard, and
 operator routes. It does not attest to live telephony or delivery.
+
+## End-to-end presenter rehearsal and rollout boundary
+
+The local demo workflow starts the actual launcher on loopback with a fresh
+database. The automated scenario uses the published CSV fixture and operator
+forms, then checks the associated API and dashboard. One run verifies:
+
+- Three masked calls enter the queue. A second import adds none.
+- Two escalation sweeps produce only one queued notification stub.
+- A stale assignment cannot record an outcome. The current operator can
+  record each allowed transition, with one audit row per transition.
+- The dashboard reports three calls, one recorded connection and one
+  recorded booked outcome. The booking service has no new appointment.
+
+The code and tests cover the synthetic workflow only. A live pilot still
+requires separate evidence for authenticated tenant access, provider routing
+to the correct tenant, authorized customer communications, and human fallback
+when delivery or automation fails. The rehearsal does not send messages,
+enroll customers, verify a paid rollout, or record formal portfolio acceptance.
