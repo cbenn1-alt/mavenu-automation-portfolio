@@ -9998,6 +9998,7 @@ with an optional <code>Idempotency-Key</code> header. See
             f"""<form method="post" action="/project_q01/calls/{call['public_id']}">
 <input type="hidden" name="action" value="outcome">
 <input type="hidden" name="expected_state" value="{call['state']}">
+<input type="hidden" name="expected_assignee" value="{html.escape(call['assigned_to'] or '')}">
 <label>Log outcome <select name="to_state" required><option value="" selected>Choose an outcome</option>{trans_opts}</select></label>
 <label>Your name <input name="actor" value="agent"></label>
 <p><button type="submit">Log outcome</button></p></form>"""
@@ -10049,7 +10050,8 @@ with an optional <code>Idempotency-Key</code> header. See
                                           expected_assignee=data.get("expected_assignee"))
                 else:
                     mc_service.log_outcome(conn, public_id, data.get("to_state", ""), f"agent:{actor}",
-                                           expected_state=data.get("expected_state"))
+                                           expected_state=data.get("expected_state"),
+                                           expected_assignee=data.get("expected_assignee"))
             except mc_service.CallbackStateChanged as exc:
                 return _html(409, "Call state changed",
                              f'<p>{html.escape(str(exc))}</p>'

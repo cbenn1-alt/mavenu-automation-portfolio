@@ -661,3 +661,34 @@ def test_browser_claim_rejects_stale_assignment_but_allows_fresh_reassignment(ap
     status, _, body = assign("Jordan", "Taylor")
     assert status == 409 and b"Refresh call" in body
     assert call() == attempted
+
+
+def test_browser_outcome_rejects_stale_assignee_even_if_call_state_is_unchanged(app):
+    from urllib.parse import urlencode
+
+    base = "/api/missed-calls"
+    assert json_call(app, "POST", base, {
+        "timestamp": "2026-10-23T10:00:00", "caller_id": "7015550142",
+    })[0] == 201
+    base += "/MC-000001"
+    page = "/project_q01/calls/MC-000001"
+    assert json_call(app, "POST", base + "/claim", {"assignee": "Alex", "actor": "operator"})[0] == 200
+    form = wsgi_call(app, "GET", page)[2]
+    assert form.count(b'name="expected_assignee" value="Alex"') == 2
+    assert json_call(app, "POST", base + "/claim", {"assignee": "Jordan", "actor": "operator"})[0] == 200
+    before = json.loads(json_call(app, "GET", base)[2])
+    assert before["state"] == "pending" and before["assigned_to"] == "Jordan"
+
+    def submit(assigned_to):
+        data = urlencode({"action": "outcome", "to_state": "attempted", "actor": "operator",
+                          "expected_state": "pending", "expected_assignee": assigned_to}).encode()
+        return wsgi_call(app, "POST", page, body=data, content_type="application/x-www-form-urlencoded")
+
+    status, _, body = submit("Alex")
+    assert status == 409 and b"assignment changed" in body
+    assert json.loads(json_call(app, "GET", base)[2]) == before
+    assert submit("Jordan")[0] == 303
+    after = json.loads(json_call(app, "GET", base)[2])
+    assert after["state"] == "attempted" and after["assigned_to"] == "Jordan"
+    event, = after["events"][len(before["events"]):]
+    assert event["event_type"] == "call.attempted"
