@@ -33,6 +33,13 @@ Then check `/project_q04/bookings` for the adapter-confirmed row and
 `GET /api/booking-agent/conversations/CONV-000001` for the full
 transcript + per-turn decision log (note the masked phone).
 
+### If a chat reply is lost
+
+The closed chat shows the original demo conversation ID without claiming the
+booking succeeded or failed. Look for that ID in **Demo bookings** or
+**Demo handoff queue** before starting a new chat. If a booking row exists,
+its reference is the adapter-confirmed result; do not submit the booking again.
+
 ## 2. Opportunistic filling
 
 Type `my furnace is out, 58102, tomorrow` in one message — three slots

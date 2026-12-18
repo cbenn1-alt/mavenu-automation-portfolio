@@ -1962,6 +1962,8 @@ height:320px;overflow-y:auto;background:#fafafa"></div>
 <p><span id="convstate" class="state">starting…</span>
 <span id="handflag"></span>
 <span id="chatstatus" role="status"></span></p>
+<p id="chatrecovery" hidden><a href="/project_q04/bookings">Demo bookings</a> ·
+<a href="/project_q04/handoffs">Demo handoff queue</a></p>
 <form id="chatform" onsubmit="return sendTurn(event)">
 <input id="chatinput" type="text" autocomplete="off" disabled
 placeholder="Type your reply…" style="width:78%">
@@ -1985,7 +1987,9 @@ function validReply(j) {
 }
 function unknownOutcome() {
   closed = true;
-  chatStatus.textContent = "The outcome is unknown. Check the operator queues before retrying. Reload to start a new demo conversation.";
+  chatStatus.textContent = "The outcome is unknown for demo conversation " + convId +
+    ". Check that conversation in the demo bookings or handoff queue before starting another chat.";
+  document.getElementById("chatrecovery").hidden = false;
 }
 function addMsg(role, text) {
   const d = document.createElement("div");
