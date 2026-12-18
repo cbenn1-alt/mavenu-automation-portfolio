@@ -2097,6 +2097,24 @@ startConv();
                      f"Transcript entries: {len(handoff['transcript'])}"]
             return "<br>".join(parts)
 
+        booking_failure_guidance = {
+            "no recorded confirmation offer": "No recorded offer. Check availability before making a new offer.",
+            "the booking system returned no availability": "No opening was returned. Check availability before making a new offer.",
+            "the booking system could not check availability": "Availability check failed. Verify openings in the booking system.",
+            "the booking system returned invalid availability": "Availability could not be verified. Check the booking system.",
+            "the booking system did not return a valid opening": "Availability could not be verified. Check the booking system.",
+            "the booking system could not confirm the booking": "Confirmation unavailable. Check the booking system before trying again.",
+            "the booking system did not return a valid confirmation reference": "Confirmation unavailable. Check the booking system before trying again.",
+        }
+
+        def reason_label(handoff):
+            reason = html.escape(handoff["reason"])
+            if reason != "booking_failed":
+                return reason
+            guidance = booking_failure_guidance.get(
+                handoff["reason_detail"], "Check the booking system before trying again.")
+            return reason + "<br>" + guidance
+
         def latest_move(handoff):
             move = handoff["latest_status_move"]
             if move is None:
@@ -2110,7 +2128,7 @@ startConv();
             f"<tr><td>{h['id']}</td>"
             f"<td><a href=\"/api/booking-agent/conversations/{h['conversation_public_id']}\">"
             f"{h['conversation_public_id']}</a></td>"
-            f"<td>{h['reason']}</td><td>{h['status']}</td>"
+            f"<td>{reason_label(h)}</td><td>{h['status']}</td>"
             f"<td>{context(h)}</td><td>{latest_move(h)}</td><td>{h['created_at']}</td><td>{action(h)}</td></tr>"
             for h in queue
         ) or f"<tr><td colspan='8'>No {selected} handoffs. Synthetic demo data only.</td></tr>"
