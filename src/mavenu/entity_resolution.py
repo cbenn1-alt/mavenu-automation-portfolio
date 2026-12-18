@@ -378,10 +378,13 @@ def _write_contact_ingest(
     # SQLite leaves lastrowid unchanged on a no-op insert, so identify the
     # source by its unique label rather than connection history.
     source = conn.execute(
-        "SELECT id FROM er_sources WHERE label = ?", (label,)
+        "SELECT id, source_kind FROM er_sources WHERE label = ?", (label,)
     ).fetchone()
     if source is None:
         raise RuntimeError("Contact source not found after insertion")
+    if source["source_kind"] != source_kind:
+        raise ValueError("This source label already belongs to a different source kind. "
+                         "Select its original kind or use a new label for a different source.")
     source_id = source["id"]
 
     inserted = 0

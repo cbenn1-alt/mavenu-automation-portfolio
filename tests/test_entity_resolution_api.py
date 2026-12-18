@@ -391,3 +391,15 @@ def test_contact_upload_form_bounds_the_displayed_row_errors(app):
     assert status == 200
     assert page.count(b"row has fewer cells than the header") == 10
     assert b"2 additional row(s) not shown" in page
+
+
+def test_contact_upload_rejects_reusing_a_label_for_another_source_kind(app):
+    endpoint = "/api/entity-resolution/sources/upload"
+    old = {"label": "import-fixture", "source_kind": "spreadsheet", "csv": make_csv(A_ROWS[:1])}
+    assert api(app, "POST", endpoint, old)[0] == 201
+    other = {**old, "source_kind": "form", "csv": make_csv(A_ROWS[:2])}
+    status, _, body = api(app, "POST", endpoint, other)
+    assert status == 409 and b"select its original kind" in body.lower()
+    status, _, body = api(app, "POST", endpoint, {**other, "label": "different-import"})
+    assert status == 201
+    assert json.loads(body)["inserted"] == 2

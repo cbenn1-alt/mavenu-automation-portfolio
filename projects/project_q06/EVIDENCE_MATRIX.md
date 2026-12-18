@@ -127,3 +127,10 @@ the service reports that row as a conflict without overwriting or echoing
 its data. Corrected previously rejected rows still insert at their original
 positions. An exact replay after a merge compares against the original
 import using its first recorded pre-image, not against a merged field.
+
+## Source-kind consistency
+
+A label identifies one source and its original kind. Reusing the label with
+a different kind rejects the file without changing contacts, runs or audit.
+Operators can select the established kind or assign a distinct label to the
+genuinely separate source; both recovery paths are tested.

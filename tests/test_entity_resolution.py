@@ -1254,3 +1254,14 @@ def test_original_contact_file_replays_after_confirmed_merge_changes_a_field(con
     assert conn.execute("SELECT raw_address FROM er_contacts WHERE id = ?", (a,)).fetchone()[0] == (
         "10 Fixture Avenue Suite 21"
     )
+
+
+def test_existing_contact_source_rejects_a_different_source_kind(conn):
+    params = {"label": "same fixture source", "csv_text": make_csv(A_ROWS[:1])}
+    er.ingest_source(conn, **params, source_kind="spreadsheet")
+    before = list(conn.iterdump())
+    with pytest.raises(ValueError, match="source label already belongs to a different source kind"):
+        er.ingest_source(conn, **{**params, "csv_text": make_csv(A_ROWS[:2])}, source_kind="form")
+    assert list(conn.iterdump()) == before
+    fixed = er.ingest_source(conn, **{**params, "csv_text": make_csv(A_ROWS[:2])}, source_kind="spreadsheet")
+    assert (fixed["inserted"], fixed["skipped_idempotent"]) == (1, 1)
