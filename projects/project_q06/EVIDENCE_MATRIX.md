@@ -134,3 +134,10 @@ A label identifies one source and its original kind. Reusing the label with
 a different kind rejects the file without changing contacts, runs or audit.
 Operators can select the established kind or assign a distinct label to the
 genuinely separate source; both recovery paths are tested.
+
+## Active candidate counts after merge decisions
+
+Pair lists and current pipeline counts include only pairs whose two contacts
+are active. Historical pairs and prior merge decisions remain available by
+ID; reversing a merge returns its restored contact to the current counts.
+This does not rescore a surviving pair whose contact fields changed.

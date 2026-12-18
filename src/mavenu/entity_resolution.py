@@ -705,6 +705,13 @@ def run_resolution(
     return stats
 
 
+_ACTIVE_CANDIDATE_ROWS = """
+    FROM er_pairs p
+    JOIN er_contacts a ON a.id = p.contact_a_id AND a.status = 'active'
+    JOIN er_contacts b ON b.id = p.contact_b_id AND b.status = 'active'
+"""
+
+
 def _run_resolution(
     conn: sqlite3.Connection, *, scorer: PairScorer, actor: str, moment: datetime
 ) -> dict[str, Any]:
@@ -730,7 +737,7 @@ def _run_resolution(
     active = conn.execute(
         "SELECT COUNT(*) AS c FROM er_contacts WHERE status = 'active'"
     ).fetchone()["c"]
-    pairs_total = conn.execute("SELECT COUNT(*) AS c FROM er_pairs").fetchone()["c"]
+    pairs_total = conn.execute("SELECT COUNT(*) AS c " + _ACTIVE_CANDIDATE_ROWS).fetchone()["c"]
     possible = active * (active - 1) // 2
     reduction = 1.0 - (pairs_total / possible) if possible else 0.0
 
@@ -763,13 +770,16 @@ def _run_resolution(
 def resolution_stats(conn: sqlite3.Connection) -> dict[str, Any]:
     """Current pipeline snapshot for dashboards: bands, blocks, pairs."""
     bands = {b: 0 for b in BANDS}
-    for r in conn.execute("SELECT band, COUNT(*) AS c FROM er_pairs GROUP BY band").fetchall():
+    pair_counts = conn.execute(
+        "SELECT p.band, COUNT(*) AS c " + _ACTIVE_CANDIDATE_ROWS + " GROUP BY p.band"
+    ).fetchall()
+    for r in pair_counts:
         if r["band"]:
             bands[r["band"]] = r["c"]
     active = conn.execute(
         "SELECT COUNT(*) AS c FROM er_contacts WHERE status = 'active'"
     ).fetchone()["c"]
-    pairs_total = conn.execute("SELECT COUNT(*) AS c FROM er_pairs").fetchone()["c"]
+    pairs_total = sum(r["c"] for r in pair_counts)
     possible = active * (active - 1) // 2
     proposals = {
         r["state"]: r["c"]
@@ -1280,13 +1290,10 @@ def _restore_row(conn: sqlite3.Connection, pre_image: Mapping[str, Any]) -> None
 def list_pairs(
     conn: sqlite3.Connection, *, band: Optional[str] = None, limit: int = 200
 ) -> list[dict[str, Any]]:
-    """Pairs with both contacts' display names, newest-scored first."""
-    query = """
-        SELECT p.*, a.name_norm AS a_name, b.name_norm AS b_name
-        FROM er_pairs p
-        JOIN er_contacts a ON a.id = p.contact_a_id
-        JOIN er_contacts b ON b.id = p.contact_b_id
-    """
+    """Current pairs with two active contacts, highest-scored first."""
+    query = (
+        "SELECT p.*, a.name_norm AS a_name, b.name_norm AS b_name " + _ACTIVE_CANDIDATE_ROWS
+    )
     params: list[Any] = []
     if band:
         if band not in BANDS:
