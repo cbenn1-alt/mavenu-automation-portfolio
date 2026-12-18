@@ -291,8 +291,8 @@ def ingest_source(
 ) -> dict[str, Any]:
     """Ingest one CSV source of contacts.
 
-    Header validation is fatal (missing columns abort the whole ingest);
-    row problems are collected as row-level errors and never abort the
+    Header validation and malformed CSV syntax are fatal; individual
+    well-formed rows with invalid data are reported without aborting the
     batch. Inserts are idempotent on (source label, source row): re-ingesting
     the same CSV inserts zero new rows.
     """
@@ -303,8 +303,11 @@ def ingest_source(
     if source_kind not in SOURCE_KINDS:
         raise ValueError(f"source_kind must be one of {SOURCE_KINDS}")
 
-    reader = csv.DictReader(io.StringIO(csv_text or ""))
-    headers = [h.strip() if h else "" for h in (reader.fieldnames or [])]
+    reader = csv.DictReader(io.StringIO(csv_text or "", newline=""), strict=True)
+    try:
+        headers = [h.strip() if h else "" for h in (reader.fieldnames or [])]
+    except csv.Error as exc:
+        raise ValueError("CSV is malformed; no contacts imported") from exc
     duplicates = sorted(name for name, count in Counter(headers).items() if count > 1)
     if duplicates:
         names = ", ".join(repr(name) for name in duplicates)
@@ -321,10 +324,12 @@ def ingest_source(
             actor=actor, moment=moment,
         )
         conn.execute("RELEASE SAVEPOINT er_contact_ingest")
-    except BaseException:
+    except BaseException as exc:
         if conn.in_transaction:
             conn.execute("ROLLBACK TO SAVEPOINT er_contact_ingest")
             conn.execute("RELEASE SAVEPOINT er_contact_ingest")
+        if isinstance(exc, csv.Error):
+            raise ValueError("CSV is malformed; no contacts imported") from exc
         raise
     _log(actor, "entity_resolution.ingest", {k: v for k, v in stats.items() if k != "errors"})
     return stats
