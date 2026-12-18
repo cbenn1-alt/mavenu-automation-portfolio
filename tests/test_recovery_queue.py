@@ -722,3 +722,29 @@ def test_q01_recorded_recovery_does_not_create_an_appointment(app):
     assert b"Recovery rate (calls marked booked / total missed calls): <strong>50.0%</strong>" in page
     assert b"It does not create or verify an appointment." in page
     assert json_call(app, "GET", booking_path)[2] == booking_before[2]
+
+
+def test_q01_contact_history_retains_connections_after_call_is_lost(app):
+    outcomes = (("attempted", "connected", "lost"), ("attempted", "lost"),
+                ("attempted", "connected", "booked"), ())
+    for index, states in enumerate(outcomes, 1):
+        status, _, body = json_call(app, "POST", "/api/missed-calls",
+                                   {"timestamp": ts(1), "caller_id": f"701555014{index}"})
+        assert status == 201
+        public_id = json.loads(body)["public_id"]
+        for state in states:
+            status, _, _ = json_call(app, "POST", f"/api/missed-calls/{public_id}/outcome",
+                                     {"to_state": state, "actor": "operator"})
+            assert status == 200
+
+    status, _, body = json_call(app, "GET", "/api/missed-calls/dashboard")
+    assert status == 200
+    metrics = json.loads(body)
+    assert metrics["by_state"] == {"booked": 1, "lost": 2, "pending": 1}
+    assert metrics["contact_rate"] == metrics["recovery_rate"] == 0.25
+    assert metrics["ever_connected_calls"] == 2
+    assert metrics["ever_connected_rate"] == 0.5
+    status, _, page = wsgi_call(app, "GET", "/project_q01/dashboard")
+    assert status == 200
+    assert b"Contact rate (current connected or booked status): <strong>25.0%</strong>" in page
+    assert b"Calls ever marked connected: <strong>2 of 4 (50.0%)</strong>" in page
