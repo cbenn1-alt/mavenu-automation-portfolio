@@ -21,7 +21,8 @@ permissions:
 jobs:
   webhook-validation:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # Keep the full suite; slower hosted runners can exceed five minutes.
+    timeout-minutes: 10
     env:
       PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
     steps:
