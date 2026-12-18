@@ -360,6 +360,15 @@ def _write_contact_ingest(
     errors: list[dict[str, Any]] = []
 
     for lineno, row in enumerate(reader, start=1):
+        # DictReader puts overflow under None and fills absent cells with
+        # None. Empty strings are cells, and explicitly headed extras are
+        # still allowed. Keep original record ordinals as replay keys.
+        if None in row:
+            errors.append({"row": lineno, "error": "row has more cells than the header"})
+            continue
+        if any(cell is None for cell in row.values()):
+            errors.append({"row": lineno, "error": "row has fewer cells than the header"})
+            continue
         try:
             raw: dict[str, str] = {}
             for col in CONTACT_COLUMNS:
