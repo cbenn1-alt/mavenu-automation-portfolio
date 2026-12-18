@@ -1321,7 +1321,23 @@ def get_pair(conn: sqlite3.Connection, pair_id: int) -> dict[str, Any]:
     detail = _row_dict(row)
     detail["contact_a"] = _row_dict(_contact(conn, row["contact_a_id"]))
     detail["contact_b"] = _row_dict(_contact(conn, row["contact_b_id"]))
+    detail["current_score_preview"] = _current_score_preview(detail)
     return detail
+
+
+def _current_score_preview(detail: dict[str, Any]) -> dict[str, str] | None:
+    """Compare current active candidates without changing recorded review evidence."""
+    scorer = DeterministicDemoScorer()
+    saved = json.loads(detail["score_detail_json"] or "{}")
+    a, b = detail["contact_a"], detail["contact_b"]
+    if (
+        saved.get("scorer") != f"{scorer.name}/{SCORER_VERSION}"
+        or a["status"] != "active" or b["status"] != "active"
+        or not set(block_keys_for(a)).intersection(block_keys_for(b))
+    ):
+        return None
+    total = scorer.score(a, b).total
+    return {"score": str(total), "band": decide(total)}
 
 
 def list_proposals(

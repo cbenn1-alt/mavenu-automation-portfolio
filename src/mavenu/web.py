@@ -3988,13 +3988,20 @@ confirmation on the proposal page.</p>
             propose_html = (f"<div class=\"card\"><p>Proposal "
                             f"<a href=\"/project_q06/merges/{existing['id']}\">#{existing['id']}</a> "
                             f"exists (<span class=\"state\">{existing['state']}</span>).</p></div>")
+        preview = detail["current_score_preview"]
+        preview_html = (
+            f"<p>Current demo score preview: <strong>{html.escape(preview['score'])}</strong>"
+            f" · {html.escape(preview['band'])}. Preview only; it does not change the recorded "
+            "score or any merge decision.</p>" if preview else ""
+        )
         body = f"""
 <div class="card"><h2>Q06 — Pair #{detail['id']}</h2>
-<p>Score <strong>{detail['score']}</strong> ·
+<p>Recorded score <strong>{detail['score']}</strong> ·
 <span class="state">{detail['band']}</span> ·
 shared block <code>{html.escape(detail['block_key'])}</code> ·
 scorer <code>{html.escape(score_detail.get('scorer', ''))}</code></p>
-<h3>Score breakdown</h3><table><tr><th>Component</th><th>Weighted</th></tr>
+{preview_html}
+<h3>Recorded score breakdown</h3><table><tr><th>Component</th><th>Weighted</th></tr>
 {comp_rows}</table><ul>{reasons}</ul></div>
 {contact_card('A', detail['contact_a'])}{contact_card('B', detail['contact_b'])}
 {propose_html}"""

@@ -141,3 +141,12 @@ Pair lists and current pipeline counts include only pairs whose two contacts
 are active. Historical pairs and prior merge decisions remain available by
 ID; reversing a merge returns its restored contact to the current counts.
 This does not rescore a surviving pair whose contact fields changed.
+
+## Current score preview and prior score evidence
+
+Pair detail distinguishes the recorded score from a read-only current
+preview for active contacts that still share a block and were scored by the
+built-in demo scorer. Merges and reversals can change the preview, without
+rewriting the recorded score, decisions or history. This is not a rescore
+of the list or a change to merge eligibility; custom scorer previews are
+not implied.
