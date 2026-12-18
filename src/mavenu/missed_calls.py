@@ -21,7 +21,7 @@ import json
 import re
 import sqlite3
 import sys
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any, Mapping, Optional
 
@@ -718,10 +718,10 @@ def ingestion_lag_report(
     deployment would compare against the feed's heartbeat instead.
     """
     now = _now_or(now)
-    row = conn.execute(
-        "SELECT MAX(missed_at) AS newest FROM missed_calls"
-    ).fetchone()
-    newest = row["newest"]
+    # ISO-8601 values retain the source offsets for scoring and display.
+    # Compare represented instants rather than the ordering of their text.
+    with closing(conn.execute("SELECT missed_at FROM missed_calls ORDER BY id")) as rows:
+        newest = max((row["missed_at"] for row in rows), key=_parse_ts, default=None)
     if newest is None:
         return {"alert": False, "gap_hours": None, "newest_missed_at": None,
                 "message": "No calls ingested yet."}

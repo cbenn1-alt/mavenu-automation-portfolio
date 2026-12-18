@@ -82,8 +82,9 @@ call records** — no telephony integration.
   Each call's escalation flag, notification stub, and audit row are atomic.
   A late failure does not undo earlier successful calls or commit a caller
   transaction.
-- FR-6.3 Ingestion-lag report: when the newest stored event is older than
-  6h relative to now, an alert is returned (stub heuristic for a dead feed).
+- FR-6.3 Ingestion-lag report: compare stored event instants across UTC
+  offsets. If the most recent event is more than 6h old, return an alert.
+  This is a stored-event heuristic, not a live feed heartbeat.
 
 ### FR-7 Dashboard
 - FR-7.1 Metrics: total missed calls, counts by state, recovery rate
