@@ -4041,10 +4041,30 @@ and exactly reversible.</p>
             f"<td>{html.escape(p['value'])}</td><td>#{p['from_contact_id']}</td>"
             f"<td>{html.escape(p['reason'])}</td></tr>"
             for p in detail["field_plan"])
+        def event_context(event):
+            if event["event_type"] not in {"merge.plan_refreshed", "merge.confirmed"}:
+                return ""
+            try:
+                info = json.loads(event["detail_json"])
+            except (ValueError, TypeError):
+                return ""
+            if not isinstance(info, dict):
+                return ""
+            if event["event_type"] == "merge.confirmed":
+                revision = info.get("plan_revision")
+                if type(revision) is int and revision > 0:
+                    return f" · Reviewed plan revision #{revision}"
+                return ""
+            fields = info.get("changed_fields")
+            known = ("name", "phone", "email", "address", "zip")
+            names = [field for field in known if field in fields] if isinstance(fields, list) else []
+            return " · Rebuilt fields: " + ", ".join(names) if names else ""
+
         event_rows = "".join(
             f"<li><code>{html.escape(e['created_at'])}</code> "
             f"<strong>{html.escape(e['event_type'])}</strong> by {html.escape(e['actor'])} "
-            f"({html.escape(e['from_state'] or '—')} → {html.escape(e['to_state'] or '—')})</li>"
+            f"({html.escape(e['from_state'] or '—')} → {html.escape(e['to_state'] or '—')})"
+            f"{event_context(e)}</li>"
             for e in events)
         action_html = ""
         if detail["state"] == "proposed":

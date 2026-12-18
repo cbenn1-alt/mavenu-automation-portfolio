@@ -98,3 +98,8 @@ merge anyone, or automatically accept the refreshed plan. Inspect the new
 plan before deciding. Old pages cannot confirm or reject the rebuilt plan.
 The JSON decision endpoints require the current integer `plan_revision`
 from the proposal detail once a plan has been rebuilt.
+
+The audit trail names the fields rebuilt and the revision reviewed at
+confirmation. Reverse the later merge to restore the two records as
+they were immediately before that decision. An earlier confirmed merge
+and the extra detail it supplied remain intact.

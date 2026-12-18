@@ -1075,7 +1075,8 @@ def _confirm_merge(
     _record_event(conn, "merge", audit_id, "merge.confirmed", actor,
                   "proposed", "confirmed",
                   {"proposal_id": proposal_id, "winner_id": winner["id"],
-                   "loser_id": loser["id"], "note": note}, moment)
+                   "loser_id": loser["id"], "note": note,
+                   "plan_revision": _plan_revision(conn, proposal_id)}, moment)
     return audit_id, winner["id"], loser["id"]
 
 
