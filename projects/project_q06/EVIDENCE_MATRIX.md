@@ -150,3 +150,7 @@ built-in demo scorer. Merges and reversals can change the preview, without
 rewriting the recorded score, decisions or history. This is not a rescore
 of the list or a change to merge eligibility; custom scorer previews are
 not implied.
+
+The candidate and proposal queues label their stored score and band as
+recorded. Proposal details link to pair details for a read-only preview when
+available; the preview does not change the proposal or its review controls.

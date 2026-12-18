@@ -414,3 +414,18 @@ def test_contact_pair_page_labels_current_preview_and_recorded_score_separately(
     assert b"Recorded score" in page
     assert b"Current demo score preview" in page
     assert b"it does not change the recorded score or any merge decision" in page
+
+
+def test_contact_review_queues_label_recorded_score_and_link_to_the_preview(app):
+    load(app)
+    for path in ("/project_q06/pairs", "/project_q06/merges"):
+        status, _, body = wsgi_call_qs(app, "GET", path)
+        assert status == 200
+        assert b"<th>Recorded score</th>" in body
+        assert b"<th>Recorded band</th>" in body
+    _, _, body = api(app, "GET", "/api/entity-resolution/proposals", query="state=proposed")
+    p = json.loads(body)["proposals"][0]
+    status, _, body = wsgi_call_qs(app, "GET", f"/project_q06/merges/{p['id']}")
+    assert status == 200 and b"Recorded pair score" in body
+    assert f'href="/project_q06/pairs/{p["pair_id"]}"'.encode() in body
+    assert b"preview does not change this proposal" in body
