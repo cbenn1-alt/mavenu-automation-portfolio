@@ -3826,7 +3826,10 @@ division by zero is never invented.</p>
             conn.close()
         err_html = ""
         if errors:
-            items = "".join(f"<li><strong>{k}</strong>: {v}</li>" for k, v in errors.items())
+            items = "".join(
+                f"<li>{html.escape(k)}: {html.escape(v)}</li>"
+                for k, v in errors.items()
+            )
             err_html = f'<div class="error-list"><ul>{items}</ul></div>'
         bands = stats["bands"]
         body = f"""
@@ -3889,9 +3892,16 @@ review ≥ <code>{stats.get('review_threshold', '0.60')}</code></p></div>
         finally:
             conn.close()
         if result["errors"]:
-            return self.q06_page(errors={
-                "rows": f"{len(result['errors'])} row(s) rejected; "
-                        f"{result['inserted']} inserted."})
+            rejected = result["errors"]
+            details = {
+                "Upload result": f"{len(rejected)} row(s) rejected; {result['inserted']} inserted.",
+                **{f"Data row {item['row']}": item["error"] for item in rejected[:10]},
+            }
+            if len(rejected) > 10:
+                details["More rows"] = f"{len(rejected) - 10} additional row(s) not shown."
+            details["Retry"] = ("Correct the listed rows and re-upload with the same source label and row order. "
+                                "Data row 1 is the first record after the header.")
+            return self.q06_page(errors=details)
         return 303, [("Location", "/project_q06")], b""
 
     def q06_run_submit(self, environ: dict):

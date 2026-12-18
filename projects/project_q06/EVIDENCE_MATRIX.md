@@ -114,3 +114,8 @@ Rows shorter or longer than their header are rejected with their original
 record numbers; valid rows still import and keep their replay keys. Explicit
 empty cells and extra columns declared in the header remain valid. Re-upload
 does not duplicate good rows or change records saved before this validation.
+
+The upload form lists the first ten row errors, with a count for any
+additional failures. Correct records in place and retain the source label
+and record order. A browser-form regression verifies that the corrected row
+inserts once while the two originally accepted neighbors are not duplicated.
