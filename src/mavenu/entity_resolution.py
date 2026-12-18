@@ -904,9 +904,58 @@ def _operator_decision(conn: sqlite3.Connection):
         raise
 
 
+def _plan_revision(conn: sqlite3.Connection, proposal_id: int) -> int:
+    return conn.execute(
+        "SELECT COALESCE(MAX(id), 0) FROM er_events WHERE entity_type = 'proposal' "
+        "AND entity_id = ? AND event_type = 'merge.plan_refreshed'", (proposal_id,),
+    ).fetchone()[0]
+
+
+def _check_plan_revision(conn, proposal_id, expected):
+    revision = _plan_revision(conn, proposal_id)
+    if expected is None and revision == 0:
+        return
+    if type(expected) is not int or expected != revision:
+        raise MergeError("The proposal was refreshed. Open the current plan before deciding.")
+
+
+def refresh_merge_plan(conn, proposal_id: int, *, actor: str, expected_plan_revision: int) -> int:
+    """Replace the proposal only, not either contact, and require a new decision."""
+    actor = _require_human_actor(actor)
+    with _operator_decision(conn):
+        proposal = conn.execute(
+            "SELECT * FROM er_merge_proposals WHERE id = ?", (proposal_id,)
+        ).fetchone()
+        if proposal is None or proposal["state"] != "proposed":
+            raise MergeError("Only a pending merge proposal can be refreshed.")
+        if expected_plan_revision is None:
+            raise MergeError("Open the current proposal before rebuilding the plan.")
+        _check_plan_revision(conn, proposal_id, expected_plan_revision)
+        winner = _row_dict(_contact(conn, proposal["winner_id"]))
+        loser = _row_dict(_contact(conn, proposal["loser_id"]))
+        if winner["status"] != "active" or loser["status"] != "active":
+            raise MergeError("Both contacts must still be active to rebuild the plan.")
+        if _choose_winner(winner, loser)[0] != winner["id"]:
+            raise MergeError("The surviving contact would change. Reject this proposal and review the records separately.")
+        current = DeterministicDemoScorer().score(winner, loser)
+        if current.total < REVIEW_THRESHOLD:
+            raise MergeError("The current contacts no longer qualify for a merge proposal.")
+        plan = _field_plan(winner, loser)
+        previous = json.loads(proposal["field_plan_json"])
+        if plan == previous:
+            raise MergeError("The plan has not changed. No refresh was recorded.")
+        conn.execute("UPDATE er_merge_proposals SET field_plan_json = ? WHERE id = ?",
+                     (json.dumps(plan, sort_keys=True), proposal_id))
+        return _record_event(conn, "proposal", proposal_id, "merge.plan_refreshed", actor,
+                             "proposed", "proposed",
+                             {"previous_revision": expected_plan_revision,
+                              "changed_fields": [a["field"] for a, b in zip(plan, previous) if a != b]},
+                             _now_or(None))
+
+
 def confirm_merge(
     conn: sqlite3.Connection, proposal_id: int, *, actor: str, note: str = "",
-    now: Optional[datetime] = None,
+    now: Optional[datetime] = None, expected_plan_revision: Optional[int] = None,
 ) -> int:
     """Human confirms a proposed merge. Returns the merge-audit id.
 
@@ -918,6 +967,7 @@ def confirm_merge(
     moment = _now_or(now)
     actor = _require_human_actor(actor)
     with _operator_decision(conn):
+        _check_plan_revision(conn, proposal_id, expected_plan_revision)
         audit_id, winner_id, loser_id = _confirm_merge(
             conn, proposal_id, actor=actor, note=note, moment=moment,
         )
@@ -1031,12 +1081,13 @@ def _confirm_merge(
 
 def reject_proposal(
     conn: sqlite3.Connection, proposal_id: int, *, actor: str, note: str = "",
-    now: Optional[datetime] = None,
+    now: Optional[datetime] = None, expected_plan_revision: Optional[int] = None,
 ) -> None:
     """Human rejects a proposed merge. The pair stays recorded; no data changes."""
     moment = _now_or(now)
     actor = _require_human_actor(actor)
     with _operator_decision(conn):
+        _check_plan_revision(conn, proposal_id, expected_plan_revision)
         proposal = conn.execute(
             "SELECT * FROM er_merge_proposals WHERE id = ?", (proposal_id,)
         ).fetchone()
@@ -1243,6 +1294,7 @@ def get_proposal(conn: sqlite3.Connection, proposal_id: int) -> dict[str, Any]:
     detail["winner"] = _row_dict(_contact(conn, row["winner_id"]))
     detail["loser"] = _row_dict(_contact(conn, row["loser_id"]))
     detail["field_plan"] = json.loads(row["field_plan_json"])
+    detail["plan_revision"] = _plan_revision(conn, proposal_id)
     detail["audit"] = [
         _row_dict(r) for r in conn.execute(
             "SELECT id, proposal_id, winner_id, loser_id, merged_by, merged_at, "
