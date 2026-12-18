@@ -81,3 +81,8 @@ Open `/project_q06/merges`: two proposals, both `proposed`.
 ```bash
 rm /tmp/q06-demo.db*   # demo database only; nothing else is touched
 ```
+
+If a second operator submits an old proposal page after the first operator
+has already decided, the page shows a conflict and the current decision.
+It does not record a second decision. A submission without an action is
+rejected without changing the proposal.

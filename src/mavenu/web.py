@@ -4021,9 +4021,11 @@ and exactly reversible.</p>
 <th>Band</th><th>State</th><th>Proposed by</th></tr>{rows}</table></div>"""
         return _html(200, "Q06 — Merge proposals", body)
 
-    def q06_merge_detail(self, prop_id: str, errors: Optional[dict] = None):
+    def q06_merge_detail(self, prop_id: str, errors: Optional[dict] = None,
+                         status: int = 200):
         conn = self._conn()
         try:
+            conn.execute("BEGIN")
             detail = er_service.get_proposal(conn, int(prop_id))
             events = er_service.proposal_events(conn, int(prop_id))
         except (er_service.MergeError, ValueError) as exc:
@@ -4032,7 +4034,7 @@ and exactly reversible.</p>
             conn.close()
         err_html = ""
         if errors:
-            items = "".join(f"<li><strong>{k}</strong>: {v}</li>" for k, v in errors.items())
+            items = "".join(f"<li><strong>{html.escape(k)}</strong>: {html.escape(v)}</li>" for k, v in errors.items())
             err_html = f'<div class="error-list"><ul>{items}</ul></div>'
         plan_rows = "".join(
             f"<tr><td><code>{html.escape(p['field'])}</code></td>"
@@ -4089,7 +4091,7 @@ merged away: <strong>#{detail['loser_id']}</strong>
 {plan_rows}</table></div>
 {err_html}{action_html}{audit_html}
 <div class="card"><h3>Audit trail</h3><ul class="timeline">{event_rows}</ul></div>"""
-        return _html(200, f"Q06 — Proposal {detail['id']}", body)
+        return _html(status, f"Q06 — Proposal {detail['id']}", body)
 
     def q06_propose_submit(self, environ: dict):
         """Human proposes a merge for a review-band pair (from the pair page)."""
@@ -4128,9 +4130,10 @@ merged away: <strong>#{detail['loser_id']}</strong>
                 elif action == "reverse":
                     er_service.reverse_merge(conn, pid, actor=actor)
                 else:
-                    return self.q06_merge_detail(prop_id, errors={"action": "unknown action"})
+                    return self.q06_merge_detail(
+                        prop_id, errors={"action": "Choose confirm, reject, or reverse."}, status=422)
             except (er_service.MergeError, ValueError) as exc:
-                return self.q06_merge_detail(prop_id, errors={"decision": str(exc)})
+                return self.q06_merge_detail(prop_id, errors={"decision": str(exc)}, status=409)
         finally:
             conn.close()
         return 303, [("Location", f"/project_q06/merges/{prop_id}")], b""

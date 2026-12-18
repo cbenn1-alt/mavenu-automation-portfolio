@@ -231,3 +231,28 @@ def test_pages_render(app):
     status, _, body = wsgi_call_qs(app, "GET", f"/project_q06/merges/{pid}")
     assert status == 200
     assert b"Human decision required" in body
+
+
+def test_merge_form_reports_rejected_and_stale_actions_without_changing_the_decision(app):
+    from urllib.parse import urlencode
+
+    load(app)
+    _, _, body = api(app, "GET", "/api/entity-resolution/proposals", query="state=proposed")
+    pid = json.loads(body)["proposals"][0]["id"]
+    page = f"/project_q06/merges/{pid}"
+    endpoint = f"/api/entity-resolution/proposals/{pid}"
+
+    def submit(**fields):
+        return wsgi_call_qs(app, "POST", page, body=urlencode(fields).encode(),
+                            content_type="application/x-www-form-urlencoded")
+
+    before = api(app, "GET", endpoint)[2]
+    status, _, body = submit(actor="Reviewer A")
+    assert status == 422 and b"Choose confirm, reject, or reverse." in body
+    assert api(app, "GET", endpoint)[2] == before
+    status, headers, _ = submit(action="confirm", actor="Reviewer A")
+    assert status == 303 and headers["Location"] == page
+    after = api(app, "GET", endpoint)[2]
+    status, _, body = submit(action="reject", actor="Reviewer B")
+    assert status == 409 and b"confirmed" in body
+    assert api(app, "GET", endpoint)[2] == after
