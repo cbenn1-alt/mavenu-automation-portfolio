@@ -782,3 +782,19 @@ def test_q01_cross_source_duplicate_preserves_outcome_and_dashboard(app):
     after = json.loads(json_call(app, "GET", path + "/dashboard")[2])
     assert after == before
     assert (after["total"], after["ever_connected_calls"], after["booked"]) == (1, 1, 1)
+
+
+@pytest.mark.parametrize(("stamps", "newest", "gap", "alert"), [
+    (("2026-10-23T12:00:00Z", "2026-10-23T15:00:00+10:00"),
+     "2026-10-23T12:00:00+00:00", 6.0, False),
+    (("2026-10-23T15:00:00+10:00", "2026-10-23T08:00:00-02:00"),
+     "2026-10-23T08:00:00-02:00", 8.0, True),
+])
+def test_lag_report_uses_latest_instant_not_offset_text(conn, stamps, newest, gap, alert):
+    for index, stamp in enumerate(stamps):
+        mc.ingest_event(conn, {"timestamp": stamp, "caller_id": f"701555014{index}"}, now=T0)
+    now = datetime(2026, 10, 23, 18, tzinfo=timezone.utc)
+    report = mc.ingestion_lag_report(conn, now=now)
+    assert report["newest_missed_at"] == newest
+    assert report["gap_hours"] == gap
+    assert report["alert"] is alert
