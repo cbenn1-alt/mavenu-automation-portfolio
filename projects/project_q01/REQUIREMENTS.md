@@ -21,9 +21,12 @@ call records** — no telephony integration.
   report the record start and reject the whole file before any call or audit
   writes. This is not full RFC conformance validation. A keyed request still
   saves and replays the result, including header or framing errors.
-- FR-1.4 Duplicate events (same caller + same timestamp) are detected via a
-  natural dedup key; the second ingest returns the original record without
-  creating a new row and logs a `call.duplicate_received` event.
+- FR-1.4 Duplicate events have the same normalized caller and call instant,
+  even when sources use different UTC offsets. Duplicate intake returns the
+  first existing record's ID and current state, creates no call, and logs a
+  `call.duplicate_received` event. Existing records are not rewritten.
+  Different instants remain distinct; previously stored duplicates are not
+  retroactively merged.
 - FR-1.5 Client `Idempotency-Key` replay returns the original response
   without creating duplicate records.
 

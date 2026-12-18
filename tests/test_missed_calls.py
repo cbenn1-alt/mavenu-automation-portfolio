@@ -705,3 +705,13 @@ def test_sla_escalation_keeps_earlier_success_and_caller_ownership(conn, nested)
     if nested:
         conn.rollback()
         assert list(conn.iterdump()) == original
+
+
+def test_dedup_matches_existing_offset_without_collapsing_fractional_instants(conn):
+    original = mc.ingest_event(conn, event("2026-10-23T05:30:00.123456-05:00", C1), now=T0)
+    duplicate = mc.ingest_event(conn, event("2026-10-23T10:30:00.123456Z", C1), now=T0)
+    later = mc.ingest_event(conn, event("2026-10-23T10:30:00.123457Z", C1), now=T0)
+    assert duplicate["duplicate"] and duplicate["public_id"] == original["public_id"]
+    assert later["duplicate"] is False
+    assert mc.get_call(conn, original["public_id"])["missed_at"] == "2026-10-23T05:30:00.123456-05:00"
+    assert mc.dashboard_stats(conn)["total"] == 2
