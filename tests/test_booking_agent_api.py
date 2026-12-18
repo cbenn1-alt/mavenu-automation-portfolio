@@ -728,3 +728,32 @@ def test_discarded_confirmation_is_recoverable_by_conversation_without_duplicate
     assert _post(app, turns, {"text": HAPPY[-1]})[0] == 409
     assert json.loads(_get(app, bookings_path)[2])["bookings"] == [saved]
     assert json.loads(_get(app, "/api/booking-agent/handoffs")[2])["handoffs"] == []
+
+
+def test_confirmation_adapter_failure_is_actionable_without_exposing_details(app):
+    from mavenu.booking_agent import BookingError, DemoBookingAdapter
+
+    class ConfirmFailure(DemoBookingAdapter):
+        def create_booking(self, payload):
+            raise BookingError("synthetic internal diagnostic, not for display")
+
+    app.q04_booking_adapter = ConfirmFailure()
+    pid = _start(app)["public_id"]
+    turns = f"/api/booking-agent/conversations/{pid}/turns"
+    for turn in HAPPY[:-1]:
+        assert _post(app, turns, {"text": turn})[0] == 200
+    status, _, body = _post(app, turns, {"text": HAPPY[-1]})
+    assert status == 200
+    reply = json.loads(body)
+    assert reply["state"] == "handoff" and reply["handoff_reason"] == "booking_failed"
+    assert "No booking was confirmed" in reply["agent_message"]
+    assert "does not call or message staff" in reply["agent_message"]
+    page = _get(app, "/project_q04/handoffs")[2]
+    assert pid.encode() in page
+    assert b"Confirmation unavailable. Check the booking system before trying again." in page
+    assert b"synthetic internal diagnostic" not in body + page
+    assert all(turn.encode() not in page for turn in HAPPY[1:2] + HAPPY[3:5])
+    assert json.loads(_get(app, "/api/booking-agent/bookings")[2])["bookings"] == []
+    assert _post(app, turns, {"text": HAPPY[-1]})[0] == 409
+    handoff, = json.loads(_get(app, "/api/booking-agent/handoffs")[2])["handoffs"]
+    assert handoff["conversation_public_id"] == pid and handoff["status"] == "open"

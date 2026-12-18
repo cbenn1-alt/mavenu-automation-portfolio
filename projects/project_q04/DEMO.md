@@ -108,6 +108,11 @@ print(ba.list_bookings(conn))                   # [] — zero phantom bookings
 EOF
 ```
 
+If an opening was offered but the adapter cannot confirm it, the caller
+sees no confirmation and no promise that staff were notified. The operator
+queue tells staff to check the booking system before trying again. The
+demo does not create a booking row without a confirmation reference.
+
 ## 6. What to point out to an evaluator
 
 - The greeting self-identifies as automated (honest labeling).
