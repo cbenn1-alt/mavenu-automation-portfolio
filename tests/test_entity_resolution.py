@@ -1265,3 +1265,28 @@ def test_existing_contact_source_rejects_a_different_source_kind(conn):
     assert list(conn.iterdump()) == before
     fixed = er.ingest_source(conn, **{**params, "csv_text": make_csv(A_ROWS[:2])}, source_kind="spreadsheet")
     assert (fixed["inserted"], fixed["skipped_idempotent"]) == (1, 1)
+
+
+def test_current_pairs_exclude_merged_contacts_without_losing_pair_history(conn):
+    rows = [
+        ("Fixture Person", "7015550139", "fixture@example.com", address, "58102")
+        for address in ("10 Fixture Ave", "10 Fixture Avenue Suite 21", "10 Fixture Ave")
+    ]
+    er.ingest_source(conn, label="fixture-pair-status", source_kind="spreadsheet", csv_text=make_csv(rows))
+    assert er.run_resolution(conn, actor="test")["pairs_total"] == 3
+    a, b, c = (r["id"] for r in conn.execute("SELECT id FROM er_contacts ORDER BY id"))
+    to_merge = _proposal_for_pair(conn, a, b)
+    historical = er.get_pair(conn, to_merge["pair_id"])
+    er.confirm_merge(conn, to_merge["id"], actor="fixture reviewer")
+
+    assert [(p["contact_a_id"], p["contact_b_id"]) for p in er.list_pairs(conn, band="match")] == [(a, c)]
+    stats = er.resolution_stats(conn)
+    assert stats["pairs_total"] == stats["possible_pairs"] == 1
+    assert sum(stats["bands"].values()) == 1
+    snapshot = er.run_resolution(conn, actor="test")
+    assert snapshot["pairs_total"] == snapshot["possible_pairs"] == 1
+    assert er.get_pair(conn, historical["id"])["score"] == historical["score"]
+    assert er.get_proposal(conn, to_merge["id"])["state"] == "confirmed"
+
+    er.reverse_merge(conn, to_merge["id"], actor="fixture reviewer")
+    assert len(er.list_pairs(conn, band="match")) == 3
