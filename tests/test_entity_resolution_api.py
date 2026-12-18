@@ -349,3 +349,45 @@ def test_api_reports_wrong_width_rows_and_keeps_correct_rows(app):
     result = json.loads(body)
     assert result["inserted"] == 1
     assert result["errors"] == [{"row": 1, "error": "row has more cells than the header"}]
+
+
+def test_contact_upload_form_identifies_rows_to_fix_and_retries_by_original_position(app):
+    from urllib.parse import urlencode
+
+    heading = "name,phone,email,address,zip,notes\n"
+    original = heading + "Fixture First,,,,,\nFixture Second,,,,\nFixture Third,,,,,\n"
+
+    def submit(text):
+        payload = urlencode({"label": "fixture-correction", "csv": text}).encode()
+        return wsgi_call_qs(app, "POST", "/project_q06/upload", body=payload,
+                            content_type="application/x-www-form-urlencoded")
+
+    status, _, page = submit(original)
+    assert status == 200 and b"2 inserted" in page
+    assert b"Data row 2: row has fewer cells than the header" in page
+    assert b"same source label and row order" in page
+    assert b"Fixture Second" not in page
+
+    corrected = original.replace("Fixture Second,,,,\n", "Fixture Second,,,,,\n")
+    assert submit(corrected)[0] == 303
+    assert submit(corrected)[0] == 303
+    conn = app._conn()
+    try:
+        rows = conn.execute("SELECT source_row, raw_name FROM er_contacts ORDER BY source_row")
+        assert [tuple(row) for row in rows] == [
+            (1, "Fixture First"), (2, "Fixture Second"), (3, "Fixture Third"),
+        ]
+    finally:
+        conn.close()
+
+
+def test_contact_upload_form_bounds_the_displayed_row_errors(app):
+    from urllib.parse import urlencode
+
+    text = "name,phone,email,address,zip,notes\n" + ("Fixture Short,,,,\n" * 12)
+    payload = urlencode({"label": "fixture-overflow", "csv": text}).encode()
+    status, _, page = wsgi_call_qs(app, "POST", "/project_q06/upload", body=payload,
+                                  content_type="application/x-www-form-urlencoded")
+    assert status == 200
+    assert page.count(b"row has fewer cells than the header") == 10
+    assert b"2 additional row(s) not shown" in page
