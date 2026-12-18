@@ -327,3 +327,15 @@ def test_rebuilt_plan_requires_a_fresh_decision_from_the_browser_or_api(app):
     assert reversed_["audit"][0]["reversed_by"] == "Reviewer"
     _, _, older = api(app, "GET", f"{root}/proposals/{first}")
     assert json.loads(older)["state"] == "confirmed"
+
+
+def test_api_rejects_malformed_contact_csv_without_echoing_contents(app):
+    endpoint = "/api/entity-resolution/sources/upload"
+    data = {"label": "truncated-fixture", "csv": make_csv(A_ROWS[:1]) + 'Fixture,,,,,"private-fixture\n'}
+    status, _, body = api(app, "POST", endpoint, data)
+    assert status == 409
+    assert b"CSV is malformed; no contacts imported" in body
+    assert b"private-fixture" not in body
+    status, _, body = api(app, "POST", endpoint, {**data, "csv": make_csv(A_ROWS[:1])})
+    assert status == 201
+    assert json.loads(body)["inserted"] == 1

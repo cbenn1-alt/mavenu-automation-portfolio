@@ -1168,3 +1168,21 @@ def test_overlap_cannot_overwrite_a_field_with_a_plan_based_on_older_contact_rec
     assert conn.execute("SELECT raw_address FROM er_contacts WHERE id = ?", (a,)).fetchone()[0] == (
         "10 Fixture Avenue Suite 21"
     )
+
+
+def test_unclosed_contact_csv_does_not_write_partial_batch(conn):
+    label = "fictional-truncated-import"
+    text = make_csv([("Fixture Valid", "", "", "", "", "")])
+    text += 'Fixture Invalid,,,,,"unfinished\nFixture Hidden,,,,,\n'
+    tables = ("er_sources", "er_contacts", "er_events", "er_runs")
+    before = [conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in tables]
+    with pytest.raises(ValueError, match="CSV is malformed; no contacts imported"):
+        er.ingest_source(conn, label=label, source_kind="spreadsheet", csv_text=text)
+    assert [conn.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in tables] == before
+
+
+def test_quoted_multiline_contact_notes_are_valid(conn):
+    text = make_csv([("Fixture Contact", "", "", "", "", 'first line\n"second line"')])
+    stats = er.ingest_source(conn, label="fictional-multiline", source_kind="spreadsheet", csv_text=text)
+    assert stats["inserted"] == 1
+    assert not stats["errors"]

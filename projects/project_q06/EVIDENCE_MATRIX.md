@@ -100,3 +100,10 @@ A human rejection or reversal saves its changes and audit event within one
 savepoint, shared with confirmation. A late audit error leaves the previous
 proposal and contact state intact, without committing caller-owned work.
 Existing human checks and exact pre-image restoration remain unchanged.
+
+## Malformed contact CSV handling
+
+An unclosed quoted field rejects the complete upload, even after valid rows.
+The source, contacts, run and audit events from the rejected upload do not
+persist. Valid quoted multiline fields and ordinary row validation still work.
+The upload API does not repeat source contents in the error.
