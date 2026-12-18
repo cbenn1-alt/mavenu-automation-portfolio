@@ -748,3 +748,37 @@ def test_q01_contact_history_retains_connections_after_call_is_lost(app):
     assert status == 200
     assert b"Contact rate (current connected or booked status): <strong>25.0%</strong>" in page
     assert b"Calls ever marked connected: <strong>2 of 4 (50.0%)</strong>" in page
+
+
+def test_q01_cross_source_duplicate_preserves_outcome_and_dashboard(app):
+    path = "/api/missed-calls"
+    original = {"timestamp": "2026-10-23T10:00:00Z", "caller_id": "7015550142"}
+    status, _, body = json_call(app, "POST", path, original)
+    assert status == 201
+    public_id = json.loads(body)["public_id"]
+    detail = f"{path}/{public_id}"
+    for state in ("attempted", "connected", "booked"):
+        assert json_call(app, "POST", detail + "/outcome",
+                         {"to_state": state, "actor": "operator"})[0] == 200
+
+    before = json.loads(json_call(app, "GET", path + "/dashboard")[2])
+    csv = "timestamp,caller_id\n2026-10-23T05:00:00-05:00,(701) 555-0142\n"
+    status, _, body = json_call(app, "POST", path + "/import", {"csv": csv})
+    assert status == 201
+    batch = json.loads(body)
+    assert (batch["accepted"], batch["duplicates"], batch["rejected"]) == (0, 1, 0)
+
+    status, _, body = json_call(app, "POST", path, original)
+    assert status == 201
+    duplicate = json.loads(body)
+    assert duplicate["duplicate"]
+    assert duplicate["public_id"] == public_id
+    assert duplicate["state"] == "booked"
+    actual = json.loads(json_call(app, "GET", detail)[2])
+    assert actual["state"] == "booked"
+    assert actual["source"] == "webhook"
+    assert [json.loads(e["detail"])["source"] for e in actual["events"]
+            if e["event_type"] == "call.duplicate_received"] == ["csv", "webhook"]
+    after = json.loads(json_call(app, "GET", path + "/dashboard")[2])
+    assert after == before
+    assert (after["total"], after["ever_connected_calls"], after["booked"]) == (1, 1, 1)

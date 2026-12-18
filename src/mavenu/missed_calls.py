@@ -274,10 +274,19 @@ def _ingest_event(
     now_iso = _now_or(now).isoformat()
     dedup_key = dedup_key_for(cleaned["caller_hash"], cleaned["missed_at"])
 
-    existing = conn.execute(
-        "SELECT id, public_id FROM missed_calls WHERE dedup_key = ?",
-        (dedup_key,),
-    ).fetchone()
+    # Compare represented instants, not timestamp strings: CSV and API
+    # inputs can use different offsets for the same call. The caller-hash
+    # index limits the search, and the writer scope serializes intake.
+    instant = _parse_ts(cleaned["missed_at"])
+    candidates = conn.execute(
+        "SELECT id, public_id, missed_at, state FROM missed_calls "
+        "WHERE caller_id_hash = ? ORDER BY id",
+        (cleaned["caller_hash"],),
+    )
+    try:
+        existing = next((r for r in candidates if _parse_ts(r["missed_at"]) == instant), None)
+    finally:
+        candidates.close()
     if existing:
         _record_call_event(
             conn, existing["id"], existing["public_id"],
@@ -287,7 +296,7 @@ def _ingest_event(
         return {
             "call_id": existing["id"],
             "public_id": existing["public_id"],
-            "state": "pending",
+            "state": existing["state"],
             "duplicate": True,
         }
 
