@@ -601,6 +601,7 @@ def log_outcome(
     *,
     now: Optional[datetime] = None,
     expected_state: Optional[str] = None,
+    expected_assignee: Optional[str] = None,
 ) -> dict:
     """Record a callback outcome. Enforces the call workflow:
 
@@ -609,14 +610,17 @@ def log_outcome(
     booked / lost are terminal.
     """
     # Preserve the existing observed-state guard for legacy service callers.
-    call = get_call(conn, public_id) if expected_state is None else None
+    guarded = expected_state is not None or expected_assignee is not None
+    call = None if guarded else get_call(conn, public_id)
     with _missed_call_write(conn):
-        if expected_state is not None:
+        if guarded:
             call = get_call(conn, public_id)
         if call is None:
             raise KeyError(f"No missed call {public_id!r}.")
         if expected_state is not None and call["state"] != expected_state:
             raise CallbackStateChanged("The call state changed. Refresh before recording an outcome.")
+        if expected_assignee is not None and (call["assigned_to"] or "") != expected_assignee:
+            raise CallbackStateChanged("The call assignment changed. Refresh before recording an outcome.")
         CALL_WORKFLOW.check(call["state"], to_state)
         now_iso = _now_or(now).isoformat()
         stamp_updates: dict[str, Any] = {"state": to_state, "updated_at": now_iso}

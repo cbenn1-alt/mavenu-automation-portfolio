@@ -132,3 +132,8 @@ unassigned call) against the current assignee. A stale assignment returns 409
 with no audit event. The refreshed form can still deliberately reassign a
 pending call. This compares the assignee value, not assignment history; older
 forms and JSON claim requests retain their existing behavior.
+
+Generated outcome forms also check the displayed assignee. A reassignment
+requires refreshing the open form even when the call state has not changed.
+The rejected attempt writes neither an outcome nor an audit event. This is
+a stale-form check, not operator authentication; JSON routes are unchanged.
