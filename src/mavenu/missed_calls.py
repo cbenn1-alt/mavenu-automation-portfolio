@@ -755,7 +755,9 @@ def dashboard_stats(conn: sqlite3.Connection, *, now: Optional[datetime] = None)
     """Dashboard aggregates, computed directly from the database.
 
     - recovery_rate: booked / total missed calls
-    - contact_rate: (connected + booked) / total missed calls
+    - contact_rate: (currently connected + booked) / total missed calls
+    - ever_connected_calls: distinct calls with a recorded connection event
+    - ever_connected_rate: ever_connected_calls / total missed calls
     - median_time_to_callback_minutes: median(missed_at -> first attempted)
       over calls with nonnegative elapsed time; attempts with clock skew
       still count toward attempted_calls
@@ -806,6 +808,13 @@ def _dashboard_stats(conn: sqlite3.Connection) -> dict:
         GROUP BY m.id
         """
     ).fetchall()
+    ever_connected = conn.execute(
+        """
+        SELECT COUNT(DISTINCT call_id) AS c
+        FROM call_events
+        WHERE event_type = 'call.connected'
+        """
+    ).fetchone()["c"]
     elapsed_minutes = (
         (_parse_ts(r["first_attempt"]) - _parse_ts(r["missed_at"])).total_seconds() / 60.0
         for r in first_attempts
@@ -824,6 +833,8 @@ def _dashboard_stats(conn: sqlite3.Connection) -> dict:
         "high_urgency_pending": high_urgency_pending,
         "recovery_rate": round(booked / total, 4) if total else 0.0,
         "contact_rate": round((connected + booked) / total, 4) if total else 0.0,
+        "ever_connected_calls": ever_connected,
+        "ever_connected_rate": round(ever_connected / total, 4) if total else 0.0,
         "median_time_to_callback_minutes": (
             round(_median(ttcb), 2) if ttcb else None
         ),

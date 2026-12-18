@@ -10085,7 +10085,8 @@ with an optional <code>Idempotency-Key</code> header. See
 <table><tr><th>State</th><th>Count</th></tr>{cells}
 <tr><th>Total missed calls</th><th>{s['total']}</th></tr></table>
 <p>Recovery rate (calls marked booked / total missed calls): <strong>{s['recovery_rate']:.1%}</strong><br>
-Contact rate (connected + booked / total): <strong>{s['contact_rate']:.1%}</strong><br>
+Contact rate (current connected or booked status): <strong>{s['contact_rate']:.1%}</strong><br>
+Calls ever marked connected: <strong>{s['ever_connected_calls']} of {s['total']} ({s['ever_connected_rate']:.1%})</strong><br>
 Median time to callback: <strong>{ttcb}</strong> (over {s['attempted_calls']} attempted)<br>
 Escalated (SLA): <strong>{s['escalated']}</strong> ·
 High-urgency pending: <strong>{s['high_urgency_pending']}</strong></p>
