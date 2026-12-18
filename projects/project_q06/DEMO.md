@@ -91,3 +91,10 @@ A separate merge can change the proposed field values or their sources
 before confirmation. In that case the older plan is blocked rather than
 applied to the newer contacts. The confirmed merge and its history remain
 intact; review the current records before making another decision.
+
+For a stale proposal, select **Rebuild plan for review** as a named reviewer.
+A rebuild records which fields changed, but does not change the contacts,
+merge anyone, or automatically accept the refreshed plan. Inspect the new
+plan before deciding. Old pages cannot confirm or reject the rebuilt plan.
+The JSON decision endpoints require the current integer `plan_revision`
+from the proposal detail once a plan has been rebuilt.

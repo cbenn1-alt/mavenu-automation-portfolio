@@ -256,3 +256,55 @@ def test_merge_form_reports_rejected_and_stale_actions_without_changing_the_deci
     status, _, body = submit(action="reject", actor="Reviewer B")
     assert status == 409 and b"confirmed" in body
     assert api(app, "GET", endpoint)[2] == after
+
+
+def test_rebuilt_plan_requires_a_fresh_decision_from_the_browser_or_api(app):
+    import re
+    from urllib.parse import urlencode
+
+    root = "/api/entity-resolution"
+    rows = [
+        ("Fixture Person", "7015550139", "fixture@example.com", address, "58102")
+        for address in ("10 Fixture Ave", "10 Fixture Avenue Suite 21", "10 Fixture Ave")
+    ]
+    assert api(app, "POST", root + "/sources/upload",
+               {"label": "overlap", "source_kind": "spreadsheet", "csv": make_csv(rows)})[0] == 201
+    assert api(app, "POST", root + "/run", {"actor": "reviewer"})[0] == 200
+    proposals = json.loads(api(app, "GET", root + "/proposals", query="state=proposed")[2])["proposals"]
+    first, second = (next(row["id"] for row in proposals
+                          if row["winner_id"] == 1 and row["loser_id"] == other) for other in (2, 3))
+    endpoint = f"{root}/proposals/{second}"
+    page = f"/project_q06/merges/{second}"
+
+    def get():
+        return json.loads(api(app, "GET", endpoint)[2])
+
+    def submit(action, revision, actor="Reviewer"):
+        return wsgi_call_qs(app, "POST", page,
+                            body=urlencode({"action": action, "plan_revision": revision,
+                                            "actor": actor}).encode(),
+                            content_type="application/x-www-form-urlencoded")
+
+    old = get()["plan_revision"]
+    assert old == 0
+    assert submit("refresh", old)[0] == 409
+    assert api(app, "POST", f"{root}/proposals/{first}/confirm", {"actor": "Alice"})[0] == 200
+    before = get()
+    assert submit("refresh", old, actor="system")[0] == 409
+    assert submit("refresh", old)[0] == 303
+    current = get()
+    assert current["state"] == "proposed" and current["audit"] == []
+    assert (current["winner"], current["loser"]) == (before["winner"], before["loser"])
+    status, _, visible = wsgi_call_qs(app, "GET", page)
+    assert status == 200 and b"merge.plan_refreshed" in visible
+    revision = int(re.search(rb'name="plan_revision" value="([0-9]+)"', visible)[1])
+    assert revision == current["plan_revision"] > old
+    assert submit("refresh", old)[0] == 409
+    for action in ("confirm", "reject"):
+        assert submit(action, old)[0] == 409
+        assert api(app, "POST", endpoint + "/" + action, {"actor": "Reviewer"})[0] == 409
+    assert get() == current
+    assert submit("confirm", revision)[0] == 303
+    final = get()
+    assert final["state"] == "confirmed" and len(final["audit"]) == 1
+    assert final["winner"]["raw_address"] == "10 Fixture Avenue Suite 21"

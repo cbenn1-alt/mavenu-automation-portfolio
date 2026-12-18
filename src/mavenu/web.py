@@ -4051,13 +4051,16 @@ and exactly reversible.</p>
             action_html = f"""
 <div class="card"><h3>Human decision required</h3>
 <form method="post" action="/project_q06/merges/{detail['id']}">
+<input type="hidden" name="plan_revision" value="{detail['plan_revision']}">
 <label>Your name (required — blank and "system" are rejected)
 <input name="actor" placeholder="reviewer"></label>
 <label>Note <input name="note" placeholder="decision rationale"></label>
-<p><button type="submit" name="action" value="confirm">Confirm merge</button>
+<p><button type="submit" name="action" value="refresh">Rebuild plan for review</button>
+<button type="submit" name="action" value="confirm">Confirm merge</button>
 <button type="submit" name="action" value="reject">Reject proposal</button></p></form>
 <p><small>Confirming applies the field plan to the survivor, marks the other
-record merged, and writes a full before-image audit row. Rejecting changes
+record merged, and writes a full before-image audit row. Rebuilding updates
+only the proposal and requires a separate decision. Rejecting changes
 no data.</small></p></div>"""
         elif detail["state"] == "confirmed":
             action_html = f"""
@@ -4081,7 +4084,7 @@ kept and stamped — history is never deleted.</p>
 <div class="card"><h2>Q06 — Merge proposal #{detail['id']}</h2>
 <p>State <span class="state">{detail['state']}</span> ·
 proposed by {html.escape(detail['proposed_by'])} ·
-pair score {detail['pair_score']} ({detail['pair_band']})</p>
+original pair score {detail['pair_score']} ({detail['pair_band']})</p>
 <p>Survivor: <strong>#{detail['winner_id']}</strong>
 {html.escape(detail['winner']['name_norm'])} ·
 merged away: <strong>#{detail['loser_id']}</strong>
@@ -4123,10 +4126,13 @@ merged away: <strong>#{detail['loser_id']}</strong>
         try:
             try:
                 pid = int(prop_id)
-                if action == "confirm":
-                    er_service.confirm_merge(conn, pid, actor=actor, note=note)
+                revision = int(data["plan_revision"]) if data.get("plan_revision") else None
+                if action == "refresh":
+                    er_service.refresh_merge_plan(conn, pid, actor=actor, expected_plan_revision=revision)
+                elif action == "confirm":
+                    er_service.confirm_merge(conn, pid, actor=actor, note=note, expected_plan_revision=revision)
                 elif action == "reject":
-                    er_service.reject_proposal(conn, pid, actor=actor, note=note)
+                    er_service.reject_proposal(conn, pid, actor=actor, note=note, expected_plan_revision=revision)
                 elif action == "reverse":
                     er_service.reverse_merge(conn, pid, actor=actor)
                 else:
@@ -4233,6 +4239,7 @@ merged away: <strong>#{detail['loser_id']}</strong>
         conn = self._conn()
         try:
             try:
+                conn.execute("BEGIN")
                 return _json(200, er_service.get_proposal(conn, int(prop_id)))
             except (er_service.MergeError, ValueError) as exc:
                 return self._q06_error(exc)
@@ -4246,7 +4253,8 @@ merged away: <strong>#{detail['loser_id']}</strong>
         conn = self._conn()
         try:
             try:
-                audit_id = er_service.confirm_merge(conn, int(prop_id), actor=actor, note=note)
+                audit_id = er_service.confirm_merge(conn, int(prop_id), actor=actor, note=note,
+                    expected_plan_revision=data.get("plan_revision"))
             except (er_service.MergeError, ValueError) as exc:
                 return self._q06_error(exc)
         finally:
@@ -4261,7 +4269,8 @@ merged away: <strong>#{detail['loser_id']}</strong>
         conn = self._conn()
         try:
             try:
-                er_service.reject_proposal(conn, int(prop_id), actor=actor, note=note)
+                er_service.reject_proposal(conn, int(prop_id), actor=actor, note=note,
+                    expected_plan_revision=data.get("plan_revision"))
             except (er_service.MergeError, ValueError) as exc:
                 return self._q06_error(exc)
         finally:
