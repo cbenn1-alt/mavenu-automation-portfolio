@@ -3939,9 +3939,10 @@ review ≥ <code>{stats.get('review_threshold', '0.60')}</code></p></div>
 <a href="/project_q06/pairs?band=review">review</a> ·
 <a href="/project_q06/pairs?band=no_match">no-match</a>
 {f' (showing <strong>{band}</strong>)' if band else ''} — {len(pairs)} pairs.
-Only pairs that share a blocking key are ever generated (no O(n²) scan).</p>
-<table><tr><th>#</th><th>Contact A</th><th>Contact B</th><th>Score</th>
-<th>Band</th><th>Shared block</th><th></th></tr>{rows}</table></div>"""
+The queue filters and sorts by recorded scores. Open a pair to see a current
+score preview when available.</p>
+<table><tr><th>#</th><th>Contact A</th><th>Contact B</th><th>Recorded score</th>
+<th>Recorded band</th><th>Shared block</th><th></th></tr>{rows}</table></div>"""
         return _html(200, "Q06 — Pairs", body)
 
     def q06_pair_detail(self, pair_id: str):
@@ -4032,10 +4033,10 @@ scorer <code>{html.escape(score_detail.get('scorer', ''))}</code></p>
 <a href="/project_q06/merges?state=reversed">reversed</a>
 {f' (showing <strong>{state}</strong>)' if state else ''} — {len(proposals)} proposals.</p>
 <p><strong>The pipeline never confirms a merge by itself.</strong> Every
-proposal below waits for a named human; confirmed merges are fully audited
-and exactly reversible.</p>
-<table><tr><th>#</th><th>Survivor</th><th>Merged away</th><th>Score</th>
-<th>Band</th><th>State</th><th>Proposed by</th></tr>{rows}</table></div>"""
+proposal requires a named human to confirm it. Confirmed decisions retain
+their audit history. Scores shown here are the recorded pair scores.</p>
+<table><tr><th>#</th><th>Survivor</th><th>Merged away</th><th>Recorded score</th>
+<th>Recorded band</th><th>State</th><th>Proposed by</th></tr>{rows}</table></div>"""
         return _html(200, "Q06 — Merge proposals", body)
 
     def q06_merge_detail(self, prop_id: str, errors: Optional[dict] = None,
@@ -4121,7 +4122,9 @@ kept and stamped — history is never deleted.</p>
 <div class="card"><h2>Q06 — Merge proposal #{detail['id']}</h2>
 <p>State <span class="state">{detail['state']}</span> ·
 proposed by {html.escape(detail['proposed_by'])} ·
-original pair score {detail['pair_score']} ({detail['pair_band']})</p>
+Recorded pair score {detail['pair_score']} ({detail['pair_band']})</p>
+<p><a href="/project_q06/pairs/{detail['pair_id']}">Open pair details for the current preview</a>,
+when available. The preview does not change this proposal.</p>
 <p>Survivor: <strong>#{detail['winner_id']}</strong>
 {html.escape(detail['winner']['name_norm'])} ·
 merged away: <strong>#{detail['loser_id']}</strong>
