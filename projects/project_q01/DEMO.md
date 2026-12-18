@@ -44,8 +44,9 @@ straight to booked: the engine rejects the transition. On Rosa’s call, log
 
 ## 4. Close on the dashboard (1 min)
 
-Open `/project_q01/dashboard`. Point out three missed calls, one booked
-(about 33% recovered), one escalation, and measured time to first callback.
+Open `/project_q01/dashboard`. Point out three missed calls, one call marked booked
+(about 33% recovered by recorded outcome), one escalation, and measured time
+to first callback. Marking a call booked does not create or verify an appointment.
 The timestamps represent an existing backlog, not live telephony.
 
 The urgency scorer is a ruleset, not a trained model. There is no telephony

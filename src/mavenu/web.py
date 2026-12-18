@@ -10084,11 +10084,12 @@ with an optional <code>Idempotency-Key</code> header. See
 <div class="card"><h2>Recovery metrics (computed from the database)</h2>
 <table><tr><th>State</th><th>Count</th></tr>{cells}
 <tr><th>Total missed calls</th><th>{s['total']}</th></tr></table>
-<p>Recovery rate (booked / total): <strong>{s['recovery_rate']:.1%}</strong><br>
+<p>Recovery rate (calls marked booked / total missed calls): <strong>{s['recovery_rate']:.1%}</strong><br>
 Contact rate (connected + booked / total): <strong>{s['contact_rate']:.1%}</strong><br>
 Median time to callback: <strong>{ttcb}</strong> (over {s['attempted_calls']} attempted)<br>
 Escalated (SLA): <strong>{s['escalated']}</strong> ·
-High-urgency pending: <strong>{s['high_urgency_pending']}</strong></p></div>
+High-urgency pending: <strong>{s['high_urgency_pending']}</strong></p>
+<p>Booked is a recorded callback outcome. It does not create or verify an appointment.</p></div>
 <div class="card"><h2>Ingestion health</h2>
 <p>{lag['message']}</p></div>"""
         return _html(200, "Q01 — Recovery Dashboard", body)

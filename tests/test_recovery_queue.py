@@ -692,3 +692,33 @@ def test_browser_outcome_rejects_stale_assignee_even_if_call_state_is_unchanged(
     assert after["state"] == "attempted" and after["assigned_to"] == "Jordan"
     event, = after["events"][len(before["events"]):]
     assert event["event_type"] == "call.attempted"
+
+
+def test_q01_recorded_recovery_does_not_create_an_appointment(app):
+    for digit in ("1", "2"):
+        status, _, _ = json_call(app, "POST", "/api/missed-calls",
+                                 {"timestamp": ts(1), "caller_id": f"701555014{digit}"})
+        assert status == 201
+
+    booking_path = "/api/booking-agent/bookings"
+    booking_before = json_call(app, "GET", booking_path)
+    assert booking_before[0] == 200
+
+    for before, after in (("pending", "attempted"), ("attempted", "connected"),
+                          ("connected", "booked")):
+        form = urlencode({"action": "outcome", "to_state": after, "actor": "operator",
+                          "expected_state": before, "expected_assignee": ""})
+        status, _, _ = wsgi_call(app, "POST", "/project_q01/calls/MC-000001",
+                                 body=form.encode(), content_type="application/x-www-form-urlencoded")
+        assert status == 303
+
+    status, _, body = json_call(app, "GET", "/api/missed-calls/dashboard")
+    assert status == 200
+    metrics = json.loads(body)
+    assert (metrics["total"], metrics["booked"], metrics["recovery_rate"]) == (2, 1, 0.5)
+
+    status, _, page = wsgi_call(app, "GET", "/project_q01/dashboard")
+    assert status == 200
+    assert b"Recovery rate (calls marked booked / total missed calls): <strong>50.0%</strong>" in page
+    assert b"It does not create or verify an appointment." in page
+    assert json_call(app, "GET", booking_path)[2] == booking_before[2]
