@@ -759,6 +759,67 @@ def test_confirmation_adapter_failure_is_actionable_without_exposing_details(app
     assert handoff["conversation_public_id"] == pid and handoff["status"] == "open"
 
 
+def test_lost_offered_slot_never_books_an_available_alternative(app):
+    from mavenu.booking_agent import BookingError
+
+    first = {"slot_id": "offered", "when": "Tuesday 9:00 AM"}
+    alternative = {"slot_id": "alternative", "when": "Tuesday 11:00 AM"}
+
+    class ChangingCalendar:
+        name = "synthetic-changing-calendar"
+
+        def __init__(self):
+            self.available = [first, alternative]
+            self.lookups = []
+            self.attempts = []
+            self.reservations = []
+
+        def get_availability(self, window_hint):
+            self.lookups.append(window_hint)
+            return self.available.copy()
+
+        def create_booking(self, payload):
+            slot_id, when = payload["slot_id"], payload["slot_when"]
+            self.attempts.append((slot_id, when))
+            candidate = {"slot_id": slot_id, "when": when}
+            if candidate not in self.available:
+                raise BookingError("synthetic provider rejected the exact slot")
+            self.reservations.append(candidate)
+            return "SYNTHETIC-CONFIRMATION"
+
+    adapter = ChangingCalendar()
+    app.q04_booking_adapter = adapter
+    pid = _start(app)["public_id"]
+    turns = f"/api/booking-agent/conversations/{pid}/turns"
+    for message in HAPPY[:-1]:
+        status, _, body = _post(app, turns, {"text": message})
+        assert status == 200, body
+    offer = json.loads(body)
+    assert offer["state"] == "confirm"
+    assert first["when"] in offer["agent_message"]
+    assert alternative["when"] not in offer["agent_message"]
+
+    adapter.available.remove(first)
+    status, _, body = _post(app, turns, {"text": "yes"})
+    assert status == 200
+    reply = json.loads(body)
+    assert reply["state"] == "handoff"
+    assert reply["handoff_reason"] == "booking_failed"
+    assert "No booking was confirmed" in reply["agent_message"]
+    assert alternative["when"] not in reply["agent_message"]
+    assert _post(app, turns, {"text": "yes"})[0] == 409
+    assert adapter.lookups == ["tuesday morning"]
+    assert adapter.attempts == [("offered", "Tuesday 9:00 AM")]
+    assert adapter.reservations == []
+    assert json.loads(_get(app, "/api/booking-agent/bookings")[2])["bookings"] == []
+    handoff, = json.loads(_get(app, "/api/booking-agent/handoffs")[2])["handoffs"]
+    assert handoff["conversation_public_id"] == pid
+    assert handoff["slots"]["window"] == "tuesday morning"
+    status, _, page = _get(app, "/project_q04/handoffs")
+    assert status == 200 and pid.encode() in page
+    assert b"Confirmation unavailable. Check the booking system before trying again." in page
+
+
 def test_demo_no_matching_opening_preserves_requested_window_without_booking(app):
     pid = _start(app)["public_id"]
     turns = f"/api/booking-agent/conversations/{pid}/turns"
