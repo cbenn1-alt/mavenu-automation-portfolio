@@ -23,7 +23,7 @@ Open `/project_q04` and type:
 | `58102` | Thanks. What day and time work best — for example, 'Tuesday morning' or '2026-10-28'? |
 | `tuesday morning` | Almost done. May I have your name for the booking? |
 | `Dana Rivera` | Thanks, Dana Rivera. What's the best callback number? |
-| `7015550142` | I found this opening in our booking system: Monday morning (slot AV-101). Should I book it for you? Please reply yes or no. |
+| `7015550142` | I found this opening in our booking system: Tuesday morning (slot AV-103). Should I book it for you? Please reply yes or no. |
 | `yes` | You're booked! Your confirmation reference is QB-CONV-000001-001. … |
 
 A confirmed booking closes the local chat. The confirmation does not promise a
@@ -91,7 +91,16 @@ An unrecognized response such as `asdf qwer zxcv` creates a
 can create a `contradictory_input` handoff. Use fresh chats to rehearse
 each case separately.
 
-## 5. Adapter outage (via API)
+## 5. No opening in the requested window
+
+Repeat the happy-path intake with `thursday evening` instead of
+`tuesday morning`. The fixture has no matching opening. The demo closes
+without offering a different time, sending a message or making a booking.
+The operator handoff retains the requested window and prompts the operator
+to check availability. Dates and relative windows also have no match in
+the weekday-only demo fixture.
+
+## 6. Adapter outage (via API)
 
 ```bash
 # not exposed in the UI; exercise in Python:

@@ -757,3 +757,25 @@ def test_confirmation_adapter_failure_is_actionable_without_exposing_details(app
     assert _post(app, turns, {"text": HAPPY[-1]})[0] == 409
     handoff, = json.loads(_get(app, "/api/booking-agent/handoffs")[2])["handoffs"]
     assert handoff["conversation_public_id"] == pid and handoff["status"] == "open"
+
+
+def test_demo_no_matching_opening_preserves_requested_window_without_booking(app):
+    pid = _start(app)["public_id"]
+    turns = f"/api/booking-agent/conversations/{pid}/turns"
+    script = [*HAPPY[:2], "thursday evening", *HAPPY[3:-1]]
+    for message in script:
+        status, _, body = _post(app, turns, {"text": message})
+        assert status == 200
+    turn = json.loads(body)
+    assert turn["state"] == "handoff" and turn["handoff_reason"] == "booking_failed"
+    assert "No booking was confirmed" in turn["agent_message"]
+    assert "Please contact the business directly" in turn["agent_message"]
+    assert not turn["extracted"]
+    assert json.loads(_get(app, "/api/booking-agent/bookings")[2])["bookings"] == []
+    handoff, = json.loads(_get(app, "/api/booking-agent/handoffs")[2])["handoffs"]
+    assert handoff["conversation_public_id"] == pid
+    status, _, page = _get(app, "/project_q04/handoffs")
+    assert status == 200
+    assert b"window: thursday evening" in page.lower()
+    assert b"No opening was returned." in page
+    assert _post(app, turns, {"text": "yes"})[0] == 409

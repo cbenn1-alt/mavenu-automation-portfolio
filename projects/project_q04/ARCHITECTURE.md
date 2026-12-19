@@ -101,7 +101,7 @@ handoff with reason `suspicious_input` before any slot logic runs.
 
 `BookingAdapter` protocol (`booking_agent.py`): `get_availability(window_hint)`
 → list of `{"slot_id", "when"}`; `create_booking(payload)` → reference.
-`DemoBookingAdapter` is deterministic (availability rotates by hint hash;
+`DemoBookingAdapter` is deterministic (availability filters synthetic fixtures by the requested weekday or day part;
 references are `QB-<conv>-001`) and supports `fail=True` to simulate an
 outage. The demo writes bookings to SQLite — the same interface pattern
 as P01's `BookingAdapter`/`FakeBookingAdapter`, so a real provider plugs
