@@ -77,7 +77,13 @@ class BookingAdapter(Protocol):
         ...
 
     def create_booking(self, payload: Mapping[str, Any]) -> str:
-        """Create the appointment. Returns a booking reference."""
+        """Reserve the exact offered slot and return a confirmed reference.
+
+        A production adapter must verify and reserve the specified slot as
+        one provider-side operation. Availability at offer time is not a
+        reservation. Raise BookingError if the slot cannot be confirmed;
+        never silently book a different opening.
+        """
         ...
 
 

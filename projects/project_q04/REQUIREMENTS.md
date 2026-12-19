@@ -49,7 +49,11 @@ see EVIDENCE_MATRIX.md).
     or the adapter name; zero local bookings without adapter confirmation. The
     adapter receives the ID and display time from the preceding confirmation
     prompt; the booked time is not the caller’s preference. A missing offer
-    hands off without calling the booking adapter.
+    hands off without calling the booking adapter. If that exact offered slot
+    becomes unavailable before confirmation, the refusal produces one handoff
+    and no local booking, even if an alternative opening still exists. A real
+    adapter must verify and reserve the exact slot atomically at the provider;
+    another availability read is not a substitute for an atomic reservation.
 11. **Confirm semantics**: "yes" books; "no" hands off (`slot_declined`);
     an unparseable answer hands off (`low_confidence`).
 12. **Terminal states**: `booked` and `handoff` accept no further turns
