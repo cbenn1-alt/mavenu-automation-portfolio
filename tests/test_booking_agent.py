@@ -292,6 +292,7 @@ def test_policy_name_extraction():
 
 @pytest.mark.parametrize("text,answer", [
     ("yes please", "yes"),
+    ("YES, please!", "yes"),
     ("yeah book it", "yes"),
     ("no thanks", "no"),
     ("nope", "no"),

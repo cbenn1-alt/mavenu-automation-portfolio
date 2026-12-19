@@ -305,10 +305,12 @@ def _extract_name(text: str) -> tuple[Optional[str], float]:
 
 
 def _extract_confirm(text: str) -> tuple[Optional[str], float]:
-    lowered = text.lower()
-    if any(_whole_word(lowered, w) for w in YES_WORDS):
+    # Confirmation is a whole-reply decision. A keyword embedded in a
+    # question, condition, or negation is not permission to book.
+    reply = " ".join(text.lower().replace(",", " ").split()).rstrip(".!").rstrip()
+    if reply in YES_WORDS or reply in ("yes please", "yeah book it"):
         return "yes", 1.0
-    if any(_whole_word(lowered, w) for w in NO_WORDS):
+    if reply in NO_WORDS or reply in ("no thanks", "don't book it", "do not book it"):
         return "no", 1.0
     return None, 0.0
 

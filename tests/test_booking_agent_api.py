@@ -779,3 +779,35 @@ def test_demo_no_matching_opening_preserves_requested_window_without_booking(app
     assert b"window: thursday evening" in page.lower()
     assert b"No opening was returned." in page
     assert _post(app, turns, {"text": "yes"})[0] == 409
+
+
+def test_ambiguous_confirmation_never_calls_the_booking_adapter(app):
+    from mavenu.booking_agent import DemoBookingAdapter
+
+    class CountingAdapter(DemoBookingAdapter):
+        def __init__(self):
+            super().__init__()
+            self.booking_attempts = 0
+
+        def create_booking(self, payload):
+            self.booking_attempts += 1
+            return super().create_booking(payload)
+
+    app.q04_booking_adapter = adapter = CountingAdapter()
+    for reply in ("yes, no", "yes if the price is right", "not sure",
+                  "don't book it", "can you book it?"):
+        pid = _start(app)["public_id"]
+        path = f"/api/booking-agent/conversations/{pid}/turns"
+        for message in HAPPY[:-1]:
+            status, _, body = _post(app, path, {"text": message})
+            assert status == 200
+        assert json.loads(body)["state"] == "confirm"
+        status, _, body = _post(app, path, {"text": reply})
+        assert status == 200
+        turn = json.loads(body)
+        assert turn["state"] == "handoff"
+        assert "No booking was confirmed" in turn["agent_message"]
+        assert adapter.booking_attempts == 0
+
+    assert json.loads(_get(app, "/api/booking-agent/bookings")[2])["bookings"] == []
+    assert len(json.loads(_get(app, "/api/booking-agent/handoffs")[2])["handoffs"]) == 5

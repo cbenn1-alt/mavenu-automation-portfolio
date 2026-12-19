@@ -36,8 +36,11 @@ see EVIDENCE_MATRIX.md).
    invents times. Empty availability, a declared availability failure, a non-list
    availability response, or a malformed first offer hands off (`booking_failed`). The first offer must contain a nonblank
    string slot ID and time. No offer is invented, retried, or substituted.
-10. **Booking confirmation gate**: a `booking_bookings` row is written
-    only after `BookingAdapter.create_booking()` returns a nonblank string
+10. **Booking confirmation gate**: the scripted policy requires a clear
+    whole-reply acceptance of the displayed offer. Conditional replies,
+    questions, and unclear answers do not invoke the booking adapter.
+    Explicit declines use the existing handoff. A `booking_bookings` row is
+    written only after `BookingAdapter.create_booking()` returns a nonblank string
     reference. A missing or invalid reference is not treated as a local
     confirmation: it hands off, saves no booking, and does not retry.
     A missing confirmation does not establish what a future provider did.
