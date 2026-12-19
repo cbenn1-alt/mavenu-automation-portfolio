@@ -544,7 +544,11 @@ def test_availability_comes_only_from_adapter(conn):
 
 def test_demo_adapter_availability_deterministic():
     a = DemoBookingAdapter()
-    assert a.get_availability("tuesday morning") == a.get_availability("tuesday morning")
+    assert a.get_availability("tuesday morning") == [{"slot_id": "AV-103", "when": "Tuesday morning"}]
+    assert [s["when"] for s in a.get_availability("tuesday")] == ["Tuesday morning", "Tuesday afternoon"]
+    assert a.get_availability("thursday evening") == []
+    assert a.get_availability("tomorrow") == []
+    assert a.get_availability("2026-10-28") == []
     assert a.create_booking({"conversation_public_id": "CONV-000001"}).startswith("QB-")
     with pytest.raises(BookingError):
         DemoBookingAdapter(fail=True).create_booking({})
@@ -585,7 +589,7 @@ def test_mask_text_redacts_phone_and_email():
 
 def test_caller_turns_and_slots_stored_masked(conn):
     pid, _ = run_script(conn, ["my furnace is out, call 7015550142",
-                               "58102", "tomorrow", "Dana Rivera", "7015550142"])
+                               "58102", "tomorrow", "Dana Rivera"])
     convo = ba.get_conversation(conn, pid)
     for t in convo["turns"]:
         if t["role"] == "caller":
@@ -662,7 +666,7 @@ def test_zip_shaped_input_at_window_state_hands_off_as_contradiction(conn):
 
 def test_transcript_completeness_audit(conn):
     for script in (HAPPY_SCRIPT, ["???"], HAPPY_SCRIPT[:-1] + ["no"],
-                   ["plumbing", "58103", "friday afternoon", "Sam Chen",
+                   ["plumbing", "58103", "tuesday afternoon", "Sam Chen",
                     "5550199", "yes"]):
         pid, _ = run_script(conn, script)
         convo = ba.get_conversation(conn, pid)

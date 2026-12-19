@@ -96,13 +96,10 @@ _DEMO_SLOTS = (
 class DemoBookingAdapter:
     """Deterministic in-process stand-in for an external scheduling system.
 
-    ``get_availability`` returns invented demo slots (rotated
-    deterministically by the window hint so different windows show
-    different slots). ``create_booking`` writes a ``booking_bookings`` row
-    and returns a reference. ``fail=True`` simulates an integration outage:
-    availability returns empty and ``create_booking`` raises, so the
-    failure path (conversation preserved, handoff with reason
-    ``booking_failed``) can be tested without any real external service.
+    ``get_availability`` returns only synthetic weekday/day-part openings
+    matching the requested window. This fixture has no calendar dates, so
+    dates and relative windows return no opening. ``fail=True`` simulates
+    unavailable integration results; nothing calls an external service.
     """
 
     name = "demo-booking-q04"
@@ -113,9 +110,14 @@ class DemoBookingAdapter:
     def get_availability(self, window_hint: str) -> list[dict[str, str]]:
         if self.fail:
             return []
-        offset = sum(ord(c) for c in window_hint) % len(_DEMO_SLOTS)
-        rotated = _DEMO_SLOTS[offset:] + _DEMO_SLOTS[:offset]
-        return [dict(s) for s in rotated[:3]]
+        requested = window_hint.strip().lower().split()
+        return [
+            dict(slot) for slot in _DEMO_SLOTS
+            if requested and (
+                requested == slot["when"].lower().split()
+                or len(requested) == 1 and requested[0] in slot["when"].lower().split()
+            )
+        ]
 
     def create_booking(self, payload: Mapping[str, Any]) -> str:
         if self.fail:
